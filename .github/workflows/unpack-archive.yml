@@ -7,6 +7,9 @@ on:
 permissions:
   contents: write
 
+env:
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   unpack:
     runs-on: ubuntu-latest
@@ -44,7 +47,6 @@ jobs:
           fi
 
           cp -a "$SOURCE_DIR"/. .
-
           rm -rf "$TEMP_DIR"
 
       - name: Commit and push extracted files
