@@ -23,11 +23,9 @@ jobs:
           ARCHIVE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
 
           if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: No ZIP archive found in repository root."
+            echo "ERROR: No ZIP archive found."
             exit 1
           fi
-
-          echo "Found archive: $ARCHIVE"
 
           TEMP_DIR=$(mktemp -d)
           unzip -q "$ARCHIVE" -d "$TEMP_DIR"
@@ -37,17 +35,16 @@ jobs:
             exit 1
           fi
 
+          SOURCE_DIR="$TEMP_DIR"
+
           DIR_COUNT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
           FILE_COUNT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type f | wc -l)
 
           if [ "$DIR_COUNT" -eq 1 ] && [ "$FILE_COUNT" -eq 0 ]; then
-            SOURCE_DIR=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          else
-            SOURCE_DIR="$TEMP_DIR"
+            SOURCE_DIR=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d)
           fi
 
           echo "Copying extracted project files..."
-
           cp -a "$SOURCE_DIR"/. .
 
           rm -rf "$TEMP_DIR"
