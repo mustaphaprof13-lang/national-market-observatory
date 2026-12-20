@@ -10,27 +10,63 @@ permissions:
 jobs:
   unpack:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project files
+      - name: Extract project files safely
+        shell: bash
         run: |
-          set -e
-          ARCHIVE=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+          set -euo pipefail
+
+          ARCHIVE=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+
           if [ -z "$ARCHIVE" ]; then
-            echo "No ZIP archive found"
+            echo "ERROR: No ZIP archive found in repository root."
             exit 1
           fi
-          mkdir extracted
-          unzip -q "$ARCHIVE" -d extracted
-          cp -a extracted/national-market-observatory-starter/. .
-          rm -rf extracted
-          
+
+          echo "Found archive: $ARCHIVE"
+
+          TEMP_DIR=$(mktemp -d)
+          unzip -q "$ARCHIVE" -d "$TEMP_DIR"
+
+          if [ -z "$(find "$TEMP_DIR" -mindepth 1 -print -quit)" ]; then
+            echo "ERROR: ZIP archive is empty."
+            exit 1
+          fi
+
+          DIR_COUNT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l)
+          FILE_COUNT=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type f | wc -l)
+
+          if [ "$DIR_COUNT" -eq 1 ] && [ "$FILE_COUNT" -eq 0 ]; then
+            SOURCE_DIR=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          else
+            SOURCE_DIR="$TEMP_DIR"
+          fi
+
+          echo "Copying extracted project files..."
+
+          cp -a "$SOURCE_DIR"/. .
+
+          rm -rf "$TEMP_DIR"
+
+          echo "Archive extracted successfully."
+
       - name: Commit extracted files
+        shell: bash
         run: |
+          set -euo pipefail
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git diff --cached --quiet || git commit -m "Extract project starter files"
-          git push
+
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Extract project starter files"
+            git push origin HEAD
+          fi
