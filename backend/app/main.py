@@ -1,20 +1,31 @@
+
 from fastapi import FastAPI
 from app.core.config import settings
+from app.db.session import engine, Base
+from app import models
 
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="النواة التقنية الأولية للمرصد الوطني للسوق الجزائرية",
+    description="المرصد الوطني للسوق الجزائرية"
 )
+
+@app.on_event("startup")
+def create_database_tables():
+    Base.metadata.create_all(bind=engine)
 
 @app.get("/health", tags=["System"])
 def health_check():
-    return {"success": True, "data": {"status": "ok"}, "meta": {"version": "v1"}}
+    return {
+        "success": True,
+        "data": {"status": "ok"},
+        "meta": {"version": "v1"}
+    }
 
 @app.get("/", tags=["System"])
 def root():
     return {
         "name": settings.app_name,
-        "message": "مرحباً بك في النواة التقنية للمرصد",
-        "docs": "/docs",
+        "message": "مرحبا بك في النواة التقنية للمرصد الوطني للسوق الجزائرية",
+        "docs": "/docs"
     }
