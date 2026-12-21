@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -18,19 +18,7 @@ def get_db():
         db.close()
 
 
-@router.get("/batches/{batch_id}/verification")
-def verify_batch(batch_id: UUID, db: Session = Depends(get_db)):
-    record = db.execute(
-        select(Batch, ProductVariant, Product)
-        .join(ProductVariant, Batch.variant_id == ProductVariant.id)
-        .join(Product, ProductVariant.product_id == Product.id)
-        .where(Batch.id == batch_id, Product.status == "published")
-    ).first()
-
-    if record is None:
-        raise HTTPException(status_code=404, detail="سجل الدفعة غير موجود أو المنتج غير منشور")
-
-    batch, variant, product = record
+def _verification_payload(batch: Batch, variant: ProductVariant, product: Product, db: Session):
     evidence_records = db.scalars(
         select(EvidenceRecord)
         .where(
@@ -73,3 +61,52 @@ def verify_batch(batch_id: UUID, db: Session = Depends(get_db)):
         },
         "notice": "العثور على سجل إلكتروني لا يثبت وحده أصالة المنتج أو سلامته؛ يرجى قراءة حالة الدفعة والأدلة المعروضة.",
     }
+
+
+def _published_batch_statement():
+    return (
+        select(Batch, ProductVariant, Product)
+        .join(ProductVariant, Batch.variant_id == ProductVariant.id)
+        .join(Product, ProductVariant.product_id == Product.id)
+        .where(Product.status == "published")
+    )
+
+
+@router.get("/batches/{batch_id}/verification")
+def verify_batch(batch_id: UUID, db: Session = Depends(get_db)):
+    record = db.execute(
+        _published_batch_statement().where(Batch.id == batch_id)
+    ).first()
+
+    if record is None:
+        raise HTTPException(status_code=404, detail="سجل الدفعة غير موجود أو المنتج غير منشور")
+
+    batch, variant, product = record
+    return _verification_payload(batch, variant, product, db)
+
+
+@router.get("/batches/verification")
+def verify_batch_by_number(
+    batch_number: str = Query(min_length=1, max_length=150),
+    db: Session = Depends(get_db),
+):
+    normalized_number = batch_number.strip()
+    if not normalized_number:
+        raise HTTPException(status_code=422, detail="رقم الدفعة مطلوب")
+
+    records = db.execute(
+        _published_batch_statement()
+        .where(Batch.batch_number == normalized_number)
+        .limit(2)
+    ).all()
+
+    if not records:
+        raise HTTPException(status_code=404, detail="رقم الدفعة غير موجود أو المنتج غير منشور")
+    if len(records) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail="رقم الدفعة مرتبط بأكثر من سجل؛ يرجى استخدام رمز التحقق الفريد",
+        )
+
+    batch, variant, product = records[0]
+    return _verification_payload(batch, variant, product, db)
