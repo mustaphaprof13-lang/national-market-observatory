@@ -61,18 +61,21 @@ def published_batch():
     ])
     db.commit()
 
-    batch_id = batch.id
-    variant_id = variant.id
-    product_id = product.id
-    category_id = category.id
+    fixture_data = {
+        "id": batch.id,
+        "number": batch.batch_number,
+        "variant_id": variant.id,
+        "product_id": product.id,
+        "category_id": category.id,
+    }
     try:
-        yield batch_id
+        yield fixture_data
     finally:
-        db.query(EvidenceRecord).filter(EvidenceRecord.subject_id == batch_id).delete(synchronize_session=False)
-        db.query(Batch).filter(Batch.id == batch_id).delete(synchronize_session=False)
-        db.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(synchronize_session=False)
-        db.query(Product).filter(Product.id == product_id).delete(synchronize_session=False)
-        db.query(Category).filter(Category.id == category_id).delete(synchronize_session=False)
+        db.query(EvidenceRecord).filter(EvidenceRecord.subject_id == fixture_data["id"]).delete(synchronize_session=False)
+        db.query(Batch).filter(Batch.variant_id == fixture_data["variant_id"]).delete(synchronize_session=False)
+        db.query(ProductVariant).filter(ProductVariant.id == fixture_data["variant_id"]).delete(synchronize_session=False)
+        db.query(Product).filter(Product.id == fixture_data["product_id"]).delete(synchronize_session=False)
+        db.query(Category).filter(Category.id == fixture_data["category_id"]).delete(synchronize_session=False)
         db.commit()
         db.close()
 
@@ -125,7 +128,7 @@ def test_missing_product_returns_404():
 
 def test_batch_verification_returns_public_record_without_private_file_paths(published_batch):
     with TestClient(app) as client:
-        response = client.get(f"/api/v1/batches/{published_batch}/verification")
+        response = client.get(f"/api/v1/batches/{published_batch['id']}/verification")
 
     assert response.status_code == 200
     payload = response.json()
@@ -143,3 +146,48 @@ def test_batch_verification_hides_unknown_records():
         response = client.get(f"/api/v1/batches/{missing_id}/verification")
 
     assert response.status_code == 404
+
+
+def test_batch_can_be_verified_by_printed_batch_number(published_batch):
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/batches/verification",
+            params={"batch_number": published_batch["number"]},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["batch"]["batch_number"] == published_batch["number"]
+    assert response.json()["data"]["record_state"] == "record_found"
+
+
+def test_batch_number_lookup_rejects_ambiguous_numbers(published_batch):
+    db = SessionLocal()
+    duplicate = Batch(
+        variant_id=published_batch["variant_id"],
+        batch_number=published_batch["number"],
+        status="registered",
+    )
+    db.add(duplicate)
+    db.commit()
+    duplicate_id = duplicate.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/v1/batches/verification",
+                params={"batch_number": published_batch["number"]},
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Batch).filter(Batch.id == duplicate_id).delete(synchronize_session=False)
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_batch_number_lookup_rejects_blank_values():
+    with TestClient(app) as client:
+        response = client.get("/api/v1/batches/verification?batch_number=%20%20")
+
+    assert response.status_code == 422
