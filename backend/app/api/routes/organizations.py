@@ -1,13 +1,12 @@
 import re
-import secrets
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status, Header
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
+from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.organization import Organization
 from app.models.organization_audit import OrganizationAuditLog
@@ -60,20 +59,6 @@ class OrganizationSubmission(BaseModel):
 
 class OrganizationReview(BaseModel):
     status: str = Field(pattern=r"^(approved|rejected)$")
-
-
-def require_admin(x_admin_key: str | None = Header(default=None, alias="X-Admin-Key")):
-    configured_key = settings.admin_api_key
-    if not configured_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="لم يتم إعداد مفتاح الإدارة في بيئة الخادم",
-        )
-    if not x_admin_key or not secrets.compare_digest(x_admin_key, configured_key):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="مفتاح الإدارة غير صالح",
-        )
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
