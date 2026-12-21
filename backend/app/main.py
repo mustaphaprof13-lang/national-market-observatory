@@ -6,6 +6,7 @@ from app.api.routes.products import router as catalog_router
 from app.api.routes.batches import router as traceability_router
 from app.api.routes.organizations import router as organizations_router
 from app.api.routes.accreditations import router as accreditations_router
+from app.api.routes.auth import router as auth_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -23,6 +24,7 @@ app.include_router(catalog_router)
 app.include_router(traceability_router)
 app.include_router(organizations_router)
 app.include_router(accreditations_router)
+app.include_router(auth_router)
 
 
 @app.get("/health", tags=["System"])
