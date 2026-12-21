@@ -1,11 +1,15 @@
+from datetime import date
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
+from app.models.batch_audit import BatchAuditLog
 
 router = APIRouter(prefix="/api/v1", tags=["Traceability"])
 
@@ -16,6 +20,50 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+class BatchSubmission(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    variant_id: UUID
+    batch_number: str = Field(min_length=1, max_length=150)
+    production_date: date | None = None
+    expiry_date: date | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.production_date and self.expiry_date and self.expiry_date < self.production_date:
+            raise ValueError("تاريخ انتهاء الصلاحية لا يمكن أن يسبق تاريخ الإنتاج")
+        return self
+
+
+class BatchReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern=r"^(registered|rejected)$")
+
+
+class EvidenceSubmission(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    evidence_type: str = Field(
+        pattern=r"^(lab_report|certificate|origin_certificate|inspection_report|other)$"
+    )
+    source_organization_id: UUID | None = None
+
+
+class EvidenceReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern=r"^(verified|rejected)$")
+
+
+def _audit(db: Session, batch_id: UUID, action: str, previous: str, new: str):
+    db.add(BatchAuditLog(
+        batch_id=batch_id,
+        actor="admin",
+        action=action,
+        previous_status=previous,
+        new_status=new,
+    ))
 
 
 def _verification_payload(batch: Batch, variant: ProductVariant, product: Product, db: Session):
@@ -68,8 +116,211 @@ def _published_batch_statement():
         select(Batch, ProductVariant, Product)
         .join(ProductVariant, Batch.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
-        .where(Product.status == "published")
+        .where(Product.status == "published", Batch.status == "registered")
     )
+
+
+@router.post(
+    "/batches/admin/submit",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
+)
+def submit_batch(payload: BatchSubmission, db: Session = Depends(get_db)):
+    variant = db.get(ProductVariant, payload.variant_id)
+    if variant is None:
+        raise HTTPException(status_code=404, detail="نسخة المنتج غير موجودة")
+
+    product = db.get(Product, variant.product_id)
+    if product is None or product.status != "published":
+        raise HTTPException(status_code=400, detail="لا يمكن إنشاء دفعة لمنتج غير منشور")
+
+    if product.organization_id is not None:
+        from app.models.organization import Organization
+        organization = db.get(Organization, product.organization_id)
+        if organization is None or organization.status != "approved":
+            raise HTTPException(status_code=400, detail="المؤسسة المرتبطة بالمنتج غير معتمدة")
+
+    batch = Batch(
+        variant_id=variant.id,
+        manufacturer_id=product.organization_id,
+        batch_number=payload.batch_number,
+        production_date=payload.production_date,
+        expiry_date=payload.expiry_date,
+        status="pending",
+    )
+    db.add(batch)
+    db.flush()
+    _audit(db, batch.id, "batch_submission", "new", "pending")
+    db.commit()
+    db.refresh(batch)
+    return {
+        "success": True,
+        "message": "تم تسجيل الدفعة وهي قيد المراجعة الإدارية",
+        "data": {
+            "id": str(batch.id),
+            "variant_id": str(batch.variant_id),
+            "batch_number": batch.batch_number,
+            "production_date": batch.production_date.isoformat() if batch.production_date else None,
+            "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
+            "status": batch.status,
+        },
+    }
+
+
+@router.get("/batches/admin/pending", dependencies=[Depends(require_admin)])
+def list_pending_batches(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    rows = db.execute(
+        select(Batch, ProductVariant, Product)
+        .join(ProductVariant, Batch.variant_id == ProductVariant.id)
+        .join(Product, ProductVariant.product_id == Product.id)
+        .where(Batch.status == "pending")
+        .order_by(Batch.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(batch.id),
+                "batch_number": batch.batch_number,
+                "status": batch.status,
+                "production_date": batch.production_date.isoformat() if batch.production_date else None,
+                "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None,
+                "product_id": str(product.id),
+                "product_name": product.product_name,
+                "variant_id": str(variant.id),
+                "variant_name": variant.variant_name,
+            }
+            for batch, variant, product in rows
+        ],
+        "meta": {"limit": limit, "offset": offset, "count": len(rows)},
+    }
+
+
+@router.patch("/batches/{batch_id}/review", dependencies=[Depends(require_admin)])
+def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get_db)):
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending"))
+    if batch is None:
+        raise HTTPException(status_code=404, detail="طلب الدفعة غير موجود أو سبق البت فيه")
+    previous = batch.status
+    batch.status = payload.status
+    _audit(db, batch.id, "batch_review", previous, payload.status)
+    db.commit()
+    return {
+        "success": True,
+        "message": "تم تحديث حالة الدفعة",
+        "data": {"id": str(batch.id), "batch_number": batch.batch_number, "status": batch.status},
+    }
+
+
+@router.post(
+    "/batches/{batch_id}/evidence/admin/submit",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
+)
+def submit_batch_evidence(
+    batch_id: UUID,
+    payload: EvidenceSubmission,
+    db: Session = Depends(get_db),
+):
+    batch = db.get(Batch, batch_id)
+    if batch is None or batch.status not in {"pending", "registered"}:
+        raise HTTPException(status_code=404, detail="الدفعة غير موجودة أو غير متاحة لإضافة دليل")
+    if payload.source_organization_id is not None:
+        from app.models.organization import Organization
+        source = db.get(Organization, payload.source_organization_id)
+        if source is None or source.status != "approved":
+            raise HTTPException(status_code=400, detail="جهة إصدار الدليل غير موجودة أو غير معتمدة")
+
+    evidence = EvidenceRecord(
+        evidence_type=payload.evidence_type,
+        subject_type="batch",
+        subject_id=batch.id,
+        source_organization_id=payload.source_organization_id,
+        verification_status="pending",
+    )
+    db.add(evidence)
+    db.flush()
+    _audit(db, batch.id, "evidence_submission", "none", "pending")
+    db.commit()
+    db.refresh(evidence)
+    return {
+        "success": True,
+        "message": "تم تسجيل بيانات الدليل وهو بانتظار التحقق؛ لم يتم رفع ملف أو اعتماد محتواه",
+        "data": {
+            "id": str(evidence.id),
+            "batch_id": str(batch.id),
+            "evidence_type": evidence.evidence_type,
+            "verification_status": evidence.verification_status,
+        },
+    }
+
+
+@router.patch("/batches/evidence/{evidence_id}/review", dependencies=[Depends(require_admin)])
+def review_batch_evidence(
+    evidence_id: UUID,
+    payload: EvidenceReview,
+    db: Session = Depends(get_db),
+):
+    evidence = db.scalar(
+        select(EvidenceRecord).where(
+            EvidenceRecord.id == evidence_id,
+            EvidenceRecord.subject_type == "batch",
+            EvidenceRecord.verification_status == "pending",
+        )
+    )
+    if evidence is None:
+        raise HTTPException(status_code=404, detail="الدليل غير موجود أو سبق البت فيه")
+    batch = db.get(Batch, evidence.subject_id)
+    if batch is None or batch.status != "registered":
+        raise HTTPException(status_code=409, detail="يجب اعتماد الدفعة قبل مراجعة أدلتها")
+    evidence.verification_status = payload.status
+    _audit(db, batch.id, "evidence_review", "pending", payload.status)
+    db.commit()
+    return {
+        "success": True,
+        "message": "تم تحديث حالة الدليل",
+        "data": {
+            "id": str(evidence.id),
+            "batch_id": str(batch.id),
+            "verification_status": evidence.verification_status,
+        },
+    }
+
+
+@router.get("/batches/admin/audit", dependencies=[Depends(require_admin)])
+def list_batch_audit(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    records = db.scalars(
+        select(BatchAuditLog)
+        .order_by(BatchAuditLog.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(item.id),
+                "batch_id": str(item.batch_id),
+                "actor": item.actor,
+                "action": item.action,
+                "previous_status": item.previous_status,
+                "new_status": item.new_status,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            }
+            for item in records
+        ],
+        "meta": {"limit": limit, "offset": offset, "count": len(records)},
+    }
 
 
 @router.get("/batches/{batch_id}/verification")
@@ -77,10 +328,8 @@ def verify_batch(batch_id: UUID, db: Session = Depends(get_db)):
     record = db.execute(
         _published_batch_statement().where(Batch.id == batch_id)
     ).first()
-
     if record is None:
-        raise HTTPException(status_code=404, detail="سجل الدفعة غير موجود أو المنتج غير منشور")
-
+        raise HTTPException(status_code=404, detail="سجل الدفعة غير موجود أو المنتج/الدفعة غير منشورين")
     batch, variant, product = record
     return _verification_payload(batch, variant, product, db)
 
@@ -93,20 +342,17 @@ def verify_batch_by_number(
     normalized_number = batch_number.strip()
     if not normalized_number:
         raise HTTPException(status_code=422, detail="رقم الدفعة مطلوب")
-
     records = db.execute(
         _published_batch_statement()
         .where(Batch.batch_number == normalized_number)
         .limit(2)
     ).all()
-
     if not records:
-        raise HTTPException(status_code=404, detail="رقم الدفعة غير موجود أو المنتج غير منشور")
+        raise HTTPException(status_code=404, detail="رقم الدفعة غير موجود أو المنتج/الدفعة غير منشورين")
     if len(records) > 1:
         raise HTTPException(
             status_code=409,
-            detail="رقم الدفعة مرتبط بأكثر من سجل؛ يرجى استخدام رمز التحقق الفريد",
+            detail="رقم الدفعة مرتبط بأكثر من سجل منشور؛ يرجى استخدام رمز التحقق الفريد",
         )
-
     batch, variant, product = records[0]
     return _verification_payload(batch, variant, product, db)
