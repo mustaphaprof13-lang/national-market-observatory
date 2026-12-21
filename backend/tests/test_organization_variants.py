@@ -48,7 +48,7 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
             variant_id = uuid.UUID(created.json()["data"]["id"])
             assert created.json()["data"]["product_id"] == str(ids[5])
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants", headers=ha).status_code == 200
-            assert client.get(f"/api/v1/products/me/{ids[5]}/variants", headers=hb).json()["data"] == []
+            assert client.get(f"/api/v1/products/me/{ids[5]}/variants", headers=hb).status_code == 404
             assert client.patch(f"/api/v1/products/me/{ids[5]}/variants/{variant_id}",
                                 headers=hb, json=payload).status_code == 404
             assert client.patch(f"/api/v1/products/me/{ids[6]}/variants/{variant_id}",
