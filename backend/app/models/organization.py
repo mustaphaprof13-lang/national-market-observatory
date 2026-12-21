@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from sqlalchemy import String, DateTime, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -13,4 +14,4 @@ class Organization(Base):
     organization_type: Mapped[str] = mapped_column(String(40), nullable=False)
     country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="DZ")
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
-    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
