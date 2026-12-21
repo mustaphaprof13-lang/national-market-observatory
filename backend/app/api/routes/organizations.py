@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.organization import Organization
+from app.models.organization_audit import OrganizationAuditLog
 
 router = APIRouter(prefix="/api/v1/organizations", tags=["Organizations"])
 
@@ -176,6 +177,37 @@ def list_pending_organizations(
     }
 
 
+
+@router.get("/admin/audit", dependencies=[Depends(require_admin)])
+def list_organization_review_audit(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    records = db.scalars(
+        select(OrganizationAuditLog)
+        .order_by(OrganizationAuditLog.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(item.id),
+                "organization_id": str(item.organization_id),
+                "actor": item.actor,
+                "action": item.action,
+                "previous_status": item.previous_status,
+                "new_status": item.new_status,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            }
+            for item in records
+        ],
+        "meta": {"limit": limit, "offset": offset, "count": len(records)},
+    }
+
+
 @router.patch("/{organization_id}/review", dependencies=[Depends(require_admin)])
 def review_organization(
     organization_id: UUID,
@@ -194,7 +226,17 @@ def review_organization(
             detail="طلب المؤسسة غير موجود أو سبق البت فيه",
         )
 
+    previous_status = organization.status
     organization.status = payload.status
+    db.add(
+        OrganizationAuditLog(
+            organization_id=organization.id,
+            actor="admin",
+            action="organization_review",
+            previous_status=previous_status,
+            new_status=payload.status,
+        )
+    )
     db.commit()
     db.refresh(organization)
     return {
