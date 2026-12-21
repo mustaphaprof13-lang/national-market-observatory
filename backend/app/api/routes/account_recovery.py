@@ -1,0 +1,126 @@
+import hashlib
+import secrets
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+from pwdlib import PasswordHash
+
+from app.core.config import settings
+from app.core.email import send_account_email
+from app.db.session import SessionLocal
+from app.models.auth_token import AuthActionToken
+from app.models.organization_user import OrganizationUser
+
+router = APIRouter(prefix="/api/v1/auth", tags=["Email verification and account recovery"])
+password_hasher = PasswordHash.recommended()
+
+
+class TokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=128)
+
+
+class PasswordResetRequest(TokenRequest):
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+def issue_token(db: Session, user: OrganizationUser, purpose: str, lifetime: timedelta) -> str:
+    raw = secrets.token_urlsafe(40)
+    db.add(AuthActionToken(
+        user_id=user.id,
+        purpose=purpose,
+        token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + lifetime,
+    ))
+    return raw
+
+
+def deliver_token(user: OrganizationUser, raw: str, purpose: str) -> None:
+    path = "verify-email" if purpose == "email_verification" else "reset-password"
+    url = f"{settings.account_action_base_url.rstrip('/')}/api/v1/auth/{path}?token={raw}"
+    if purpose == "email_verification":
+        subject = "تأكيد البريد الإلكتروني — مرصد السوق الوطني"
+        body = f"لتأكيد بريدك الإلكتروني، افتح الرابط التالي خلال 24 ساعة:\n{url}\n\nإذا لم تطلب إنشاء الحساب فتجاهل الرسالة."
+    else:
+        subject = "استعادة كلمة المرور — مرصد السوق الوطني"
+        body = f"لإعادة تعيين كلمة المرور، افتح الرابط التالي خلال 30 دقيقة:\n{url}\n\nإذا لم تطلب ذلك فتجاهل الرسالة."
+    send_account_email(user.email, subject, body)
+
+
+def consume_token(db: Session, raw: str, purpose: str) -> AuthActionToken:
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    record = db.scalar(select(AuthActionToken).where(
+        AuthActionToken.token_hash == digest,
+        AuthActionToken.purpose == purpose,
+        AuthActionToken.used_at.is_(None),
+        AuthActionToken.expires_at > datetime.now(timezone.utc),
+    ))
+    if record is None:
+        raise HTTPException(status_code=400, detail="الرابط غير صالح أو منتهي الصلاحية أو سبق استخدامه")
+    record.used_at = datetime.now(timezone.utc)
+    return record
+
+
+@router.get("/verify-email")
+def verify_email(token: str, db: Session = Depends(lambda: get_db())):
+    record = consume_token(db, token, "email_verification")
+    user = db.get(OrganizationUser, record.user_id)
+    if user is None:
+        raise HTTPException(status_code=400, detail="الحساب غير موجود")
+    user.email_verified = True
+    db.commit()
+    return {"success": True, "message": "تم تأكيد البريد الإلكتروني. يبقى الحساب خاضعًا لاعتماد الإدارة."}
+
+
+@router.post("/verification/resend")
+def resend_verification(payload: dict, db: Session = Depends(lambda: get_db())):
+    email = str(payload.get("email", "")).strip().lower()
+    user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
+    if user is not None and not user.email_verified:
+        raw = issue_token(db, user, "email_verification", timedelta(hours=24))
+        db.commit()
+        try:
+            deliver_token(user, raw, "email_verification")
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
+    return {"success": True, "message": "إذا كان الحساب موجودًا ويحتاج إلى تأكيد، فستُرسل رسالة إلى بريده."}
+
+
+@router.post("/password-reset/request")
+def request_password_reset(payload: dict, db: Session = Depends(lambda: get_db())):
+    email = str(payload.get("email", "")).strip().lower()
+    user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
+    if user is not None:
+        raw = issue_token(db, user, "password_reset", timedelta(minutes=30))
+        db.commit()
+        try:
+            deliver_token(user, raw, "password_reset")
+        except RuntimeError:
+            raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
+    return {"success": True, "message": "إذا كان البريد مسجلًا، فستُرسل إليه تعليمات الاستعادة."}
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(payload: PasswordResetRequest, db: Session = Depends(lambda: get_db())):
+    record = consume_token(db, payload.token, "password_reset")
+    user = db.get(OrganizationUser, record.user_id)
+    if user is None:
+        raise HTTPException(status_code=400, detail="الحساب غير موجود")
+    user.password_hash = password_hasher.hash(payload.new_password)
+    db.execute(update(AuthActionToken).where(
+        AuthActionToken.user_id == user.id,
+        AuthActionToken.used_at.is_(None),
+    ).values(used_at=datetime.now(timezone.utc)))
+    db.commit()
+    return {"success": True, "message": "تم تغيير كلمة المرور. يمكنك تسجيل الدخول الآن."}
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
