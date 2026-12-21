@@ -104,8 +104,16 @@ def get_current_user(
     except (jwt.InvalidTokenError, ValueError, KeyError):
         raise unauthorized
 
-    user = db.scalar(select(OrganizationUser).where(OrganizationUser.id == user_id))
-    if user is None or user.status != "approved":
+    user = db.scalar(
+        select(OrganizationUser)
+        .join(Organization, Organization.id == OrganizationUser.organization_id)
+        .where(
+            OrganizationUser.id == user_id,
+            OrganizationUser.status == "approved",
+            Organization.status == "approved",
+        )
+    )
+    if user is None:
         raise unauthorized
     return user
 
