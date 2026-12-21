@@ -3,6 +3,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.db.session import Base, SessionLocal, engine
 from app.main import app
 from app.models.catalog import Batch, Category, EvidenceRecord, Product, ProductVariant
@@ -331,5 +332,93 @@ def test_public_products_require_organization_approval():
             Organization.id.in_([pending_org_id, approved_org_id])
         ).delete(synchronize_session=False)
         cleanup.query(Category).filter(Category.id == category_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+
+def test_organization_admin_review_requires_valid_key(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    with TestClient(app) as client:
+        missing_key = client.get("/api/v1/organizations/admin/pending")
+        wrong_key = client.get(
+            "/api/v1/organizations/admin/pending",
+            headers={"X-Admin-Key": "wrong-secret"},
+        )
+    assert missing_key.status_code == 401
+    assert wrong_key.status_code == 401
+
+
+def test_admin_can_review_pending_organization_and_publish_it(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة مراجعة {uuid.uuid4().hex[:10]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(organization)
+    db.commit()
+    organization_id = organization.id
+    legal_name = organization.legal_name
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            headers = {"X-Admin-Key": "test-admin-secret"}
+            pending = client.get("/api/v1/organizations/admin/pending", headers=headers)
+            reviewed = client.patch(
+                f"/api/v1/organizations/{organization_id}/review",
+                json={"status": "approved"},
+                headers=headers,
+            )
+            directory = client.get("/api/v1/organizations")
+
+        assert pending.status_code == 200
+        assert any(item["id"] == str(organization_id) for item in pending.json()["data"])
+        assert reviewed.status_code == 200
+        assert reviewed.json()["data"]["status"] == "approved"
+        assert any(item["legal_name"] == legal_name for item in directory.json()["data"])
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_admin_cannot_review_organization_twice(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة قرار نهائي {uuid.uuid4().hex[:10]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(organization)
+    db.commit()
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            headers = {"X-Admin-Key": "test-admin-secret"}
+            first = client.patch(
+                f"/api/v1/organizations/{organization_id}/review",
+                json={"status": "rejected"},
+                headers=headers,
+            )
+            second = client.patch(
+                f"/api/v1/organizations/{organization_id}/review",
+                json={"status": "approved"},
+                headers=headers,
+            )
+        assert first.status_code == 200
+        assert first.json()["data"]["status"] == "rejected"
+        assert second.status_code == 404
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
         cleanup.commit()
         cleanup.close()
