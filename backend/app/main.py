@@ -3,6 +3,7 @@ from app.core.config import settings
 from app.db.session import engine, Base
 from app import models
 from app.api.routes.products import router as catalog_router
+from app.api.routes.variants import router as variants_router
 from app.api.routes.batches import router as traceability_router
 from app.api.routes.organizations import router as organizations_router
 from app.api.routes.accreditations import router as accreditations_router
@@ -21,6 +22,7 @@ def create_database_tables():
 
 
 app.include_router(catalog_router)
+app.include_router(variants_router)
 app.include_router(traceability_router)
 app.include_router(organizations_router)
 app.include_router(accreditations_router)
