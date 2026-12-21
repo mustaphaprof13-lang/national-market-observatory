@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from app.db.session import Base, SessionLocal, engine
 from app.main import app
 from app.models.catalog import Batch, Category, EvidenceRecord, Product, ProductVariant
+from app.models.organization import Organization
 
 
 @pytest.fixture
@@ -265,5 +266,70 @@ def test_organization_registration_rejects_duplicate_legal_name():
     finally:
         cleanup = SessionLocal()
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+
+def test_public_products_require_organization_approval():
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"approval-{suffix}", name_ar="تصنيف الاعتماد")
+    pending_org = Organization(
+        legal_name=f"مؤسسة قيد الاعتماد {suffix}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    approved_org = Organization(
+        legal_name=f"مؤسسة معتمدة {suffix}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add_all([category, pending_org, approved_org])
+    db.flush()
+
+    pending_product = Product(
+        organization_id=pending_org.id,
+        category_id=category.id,
+        product_name=f"منتج غير معتمد {suffix}",
+        status="published",
+    )
+    approved_product = Product(
+        organization_id=approved_org.id,
+        category_id=category.id,
+        product_name=f"منتج معتمد {suffix}",
+        status="published",
+    )
+    db.add_all([pending_product, approved_product])
+    db.commit()
+    pending_product_id = pending_product.id
+    approved_product_id = approved_product.id
+    category_id = category.id
+    pending_org_id = pending_org.id
+    approved_org_id = approved_org.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            listing = client.get("/api/v1/products")
+            hidden_detail = client.get(f"/api/v1/products/{pending_product_id}")
+            visible_detail = client.get(f"/api/v1/products/{approved_product_id}")
+
+        listed_ids = {item["id"] for item in listing.json()["data"]}
+        assert str(pending_product_id) not in listed_ids
+        assert str(approved_product_id) in listed_ids
+        assert hidden_detail.status_code == 404
+        assert visible_detail.status_code == 200
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Product).filter(
+            Product.id.in_([pending_product_id, approved_product_id])
+        ).delete(synchronize_session=False)
+        cleanup.query(Organization).filter(
+            Organization.id.in_([pending_org_id, approved_org_id])
+        ).delete(synchronize_session=False)
+        cleanup.query(Category).filter(Category.id == category_id).delete()
         cleanup.commit()
         cleanup.close()
