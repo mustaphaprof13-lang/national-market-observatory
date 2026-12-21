@@ -6,7 +6,8 @@ from pwdlib import PasswordHash
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.main import app
-from app.models.catalog import Batch, BatchAuditLog, Category, EvidenceRecord, Product, ProductVariant
+from app.models.batch_audit import BatchAuditLog
+from app.models.catalog import Batch, Category, EvidenceRecord, Product, ProductVariant
 from app.models.organization import Organization
 from app.models.organization_user import OrganizationUser
 from app.api.routes.auth import create_access_token
