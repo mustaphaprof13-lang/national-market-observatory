@@ -557,3 +557,137 @@ def test_product_submission_review_and_audit_workflow(monkeypatch):
         cleanup.query(Category).filter(Category.id == category_id).delete()
         cleanup.commit()
         cleanup.close()
+
+
+def test_batch_submission_requires_admin_key(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/batches/admin/submit",
+            json={
+                "variant_id": str(published_batch["variant_id"]),
+                "batch_number": "NEW-BATCH-UNAUTHORIZED",
+            },
+        )
+    assert response.status_code == 401
+
+
+def test_batch_submission_review_and_evidence_workflow(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    headers = {"X-Admin-Key": "test-admin-secret"}
+    batch_id = None
+    evidence_id = None
+
+    with TestClient(app) as client:
+        submitted = client.post(
+            "/api/v1/batches/admin/submit",
+            headers=headers,
+            json={
+                "variant_id": str(published_batch["variant_id"]),
+                "batch_number": f"NEW-{uuid.uuid4().hex[:10]}",
+                "production_date": "2026-01-10",
+                "expiry_date": "2027-01-10",
+            },
+        )
+        assert submitted.status_code == 201
+        data = submitted.json()["data"]
+        batch_id = uuid.UUID(data["id"])
+        assert data["status"] == "pending"
+
+        hidden = client.get(f"/api/v1/batches/{batch_id}/verification")
+        pending = client.get("/api/v1/batches/admin/pending", headers=headers)
+        assert hidden.status_code == 404
+        assert pending.status_code == 200
+        assert any(item["id"] == str(batch_id) for item in pending.json()["data"])
+
+        approved = client.patch(
+            f"/api/v1/batches/{batch_id}/review",
+            headers=headers,
+            json={"status": "registered"},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["data"]["status"] == "registered"
+
+        evidence = client.post(
+            f"/api/v1/batches/{batch_id}/evidence/admin/submit",
+            headers=headers,
+            json={"evidence_type": "lab_report"},
+        )
+        assert evidence.status_code == 201
+        evidence_data = evidence.json()["data"]
+        evidence_id = uuid.UUID(evidence_data["id"])
+        assert evidence_data["verification_status"] == "pending"
+        assert "file_storage_key" not in evidence.text
+
+        before_verification = client.get(f"/api/v1/batches/{batch_id}/verification")
+        assert before_verification.status_code == 200
+        assert before_verification.json()["data"]["verified_evidence"] == []
+
+        verified = client.patch(
+            f"/api/v1/batches/evidence/{evidence_id}/review",
+            headers=headers,
+            json={"status": "verified"},
+        )
+        after_verification = client.get(f"/api/v1/batches/{batch_id}/verification")
+        audit = client.get("/api/v1/batches/admin/audit", headers=headers)
+
+    assert verified.status_code == 200
+    assert verified.json()["data"]["verification_status"] == "verified"
+    assert len(after_verification.json()["data"]["verified_evidence"]) == 1
+    assert audit.status_code == 200
+    actions = {item["action"] for item in audit.json()["data"] if item["batch_id"] == str(batch_id)}
+    assert {"batch_submission", "batch_review", "evidence_submission", "evidence_review"} <= actions
+
+
+def test_batch_submission_rejects_expiry_before_production(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/batches/admin/submit",
+            headers={"X-Admin-Key": "test-admin-secret"},
+            json={
+                "variant_id": str(published_batch["variant_id"]),
+                "batch_number": "INVALID-DATES",
+                "production_date": "2027-01-10",
+                "expiry_date": "2026-01-10",
+            },
+        )
+    assert response.status_code == 422
+
+
+def test_batch_evidence_cannot_be_verified_before_batch_approval(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    headers = {"X-Admin-Key": "test-admin-secret"}
+    db = SessionLocal()
+    batch = Batch(
+        variant_id=published_batch["variant_id"],
+        batch_number=f"PENDING-{uuid.uuid4().hex[:8]}",
+        status="pending",
+    )
+    db.add(batch)
+    db.flush()
+    evidence = EvidenceRecord(
+        evidence_type="lab_report",
+        subject_type="batch",
+        subject_id=batch.id,
+        verification_status="pending",
+    )
+    db.add(evidence)
+    db.commit()
+    batch_id, evidence_id = batch.id, evidence.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/batches/evidence/{evidence_id}/review",
+                headers=headers,
+                json={"status": "verified"},
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(EvidenceRecord).filter(EvidenceRecord.id == evidence_id).delete()
+        cleanup.query(Batch).filter(Batch.id == batch_id).delete()
+        cleanup.commit()
+        cleanup.close()
