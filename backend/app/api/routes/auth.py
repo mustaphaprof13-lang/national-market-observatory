@@ -1,0 +1,229 @@
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pwdlib import PasswordHash
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.security import require_admin
+from app.db.session import SessionLocal
+from app.models.organization import Organization
+from app.models.organization_user import OrganizationUser
+
+router = APIRouter(prefix="/api/v1/auth", tags=["Organization authentication"])
+password_hasher = PasswordHash.recommended()
+dummy_password_hash = password_hasher.hash(secrets.token_urlsafe(32))
+bearer_scheme = HTTPBearer(auto_error=False)
+TOKEN_ISSUER = "national-market-observatory"
+TOKEN_AUDIENCE = "nmo-api"
+ACCESS_TOKEN_MINUTES = 20
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+class AccountRegistration(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    organization_id: UUID
+    email: str = Field(min_length=6, max_length=320)
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("يرجى إدخال بريد إلكتروني صالح")
+        return normalized
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    email: str = Field(min_length=6, max_length=320)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized):
+            raise ValueError("يرجى إدخال بريد إلكتروني صالح")
+        return normalized
+
+
+class AccountReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(pattern=r"^(approved|rejected)$")
+
+
+def create_access_token(user: OrganizationUser) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user.id),
+        "iss": TOKEN_ISSUER,
+        "aud": TOKEN_AUDIENCE,
+        "iat": now,
+        "exp": now + timedelta(minutes=ACCESS_TOKEN_MINUTES),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm="HS256")
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> OrganizationUser:
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="رمز الدخول غير صالح أو منتهي الصلاحية",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise unauthorized
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            settings.secret_key,
+            algorithms=["HS256"],
+            issuer=TOKEN_ISSUER,
+            audience=TOKEN_AUDIENCE,
+            options={"require": ["exp", "iat", "sub", "iss", "aud"]},
+        )
+        user_id = UUID(payload["sub"])
+    except (jwt.InvalidTokenError, ValueError, KeyError):
+        raise unauthorized
+
+    user = db.scalar(
+        select(OrganizationUser)
+        .join(Organization, Organization.id == OrganizationUser.organization_id)
+        .where(
+            OrganizationUser.id == user_id,
+            OrganizationUser.status == "approved",
+            Organization.status == "approved",
+        )
+    )
+    if user is None:
+        raise unauthorized
+    return user
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+def register_account(payload: AccountRegistration, db: Session = Depends(get_db)):
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == payload.organization_id,
+            Organization.status == "approved",
+        )
+    )
+    if organization is None:
+        raise HTTPException(status_code=400, detail="يجب أن تكون المؤسسة معتمدة قبل إنشاء حساب لها")
+    if db.scalar(select(OrganizationUser.id).where(OrganizationUser.email == payload.email)):
+        raise HTTPException(status_code=409, detail="هذا البريد الإلكتروني مسجل مسبقًا")
+    user = OrganizationUser(
+        organization_id=organization.id,
+        email=payload.email,
+        password_hash=password_hasher.hash(payload.password),
+        role="organization_admin",
+        status="pending",
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return {
+        "success": True,
+        "message": "تم استلام طلب الحساب؛ لن يُفعّل قبل مراجعة الإدارة",
+        "data": {"id": str(user.id), "email": user.email, "status": user.status},
+    }
+
+
+@router.post("/login")
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
+    user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == payload.email))
+    stored_hash = user.password_hash if user is not None else dummy_password_hash
+    password_valid = password_hasher.verify(payload.password, stored_hash)
+    if user is None or not password_valid:
+        raise HTTPException(status_code=401, detail="بيانات الدخول غير صحيحة")
+    if user.status != "approved":
+        raise HTTPException(status_code=403, detail="الحساب لم يُعتمد بعد أو تم تعطيله")
+    return {
+        "success": True,
+        "token_type": "bearer",
+        "access_token": create_access_token(user),
+        "expires_in": ACCESS_TOKEN_MINUTES * 60,
+    }
+
+
+@router.get("/me")
+def read_current_account(user: OrganizationUser = Depends(get_current_user)):
+    return {
+        "success": True,
+        "data": {
+            "id": str(user.id),
+            "organization_id": str(user.organization_id),
+            "email": user.email,
+            "role": user.role,
+            "status": user.status,
+        },
+    }
+
+
+@router.get("/admin/pending", dependencies=[Depends(require_admin)])
+def list_pending_accounts(db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(OrganizationUser, Organization)
+        .join(Organization, Organization.id == OrganizationUser.organization_id)
+        .where(OrganizationUser.status == "pending")
+        .order_by(OrganizationUser.created_at.asc())
+        .limit(100)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(user.id),
+                "organization_id": str(user.organization_id),
+                "organization_name": organization.trade_name or organization.legal_name,
+                "email": user.email,
+                "role": user.role,
+                "created_at": user.created_at.isoformat() if user.created_at else None,
+            }
+            for user, organization in rows
+        ],
+    }
+
+
+@router.patch("/admin/{user_id}/review", dependencies=[Depends(require_admin)])
+def review_account(
+    user_id: UUID,
+    payload: AccountReview,
+    db: Session = Depends(get_db),
+):
+    user = db.scalar(
+        select(OrganizationUser).where(
+            OrganizationUser.id == user_id,
+            OrganizationUser.status == "pending",
+        )
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="طلب الحساب غير موجود أو سبق البت فيه")
+    organization = db.get(Organization, user.organization_id)
+    if organization is None or organization.status != "approved":
+        raise HTTPException(status_code=409, detail="المؤسسة المرتبطة بالحساب ليست معتمدة")
+    user.status = payload.status
+    db.commit()
+    return {
+        "success": True,
+        "message": "تم تحديث حالة الحساب",
+        "data": {"id": str(user.id), "email": user.email, "status": user.status},
+    }
