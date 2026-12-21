@@ -26,7 +26,7 @@ def test_admin_batch_and_evidence_review_audit_and_visibility(monkeypatch):
     evidence = EvidenceRecord(evidence_type="certificate", subject_type="batch", subject_id=batch.id,
                               source_organization_id=org.id, verification_status="pending")
     db.add(evidence); db.commit()
-    bid, eid = batch.id, evidence.id
+    bid, eid, vid, pid, cid, oid = batch.id, evidence.id, variant.id, product.id, category.id, org.id
     db.close()
     headers = {"X-Admin-Key": "review-test-key"}
     try:
@@ -44,8 +44,8 @@ def test_admin_batch_and_evidence_review_audit_and_visibility(monkeypatch):
         db.query(BatchAuditLog).filter(BatchAuditLog.batch_id == bid).delete(synchronize_session=False)
         db.query(EvidenceRecord).filter(EvidenceRecord.id == eid).delete(synchronize_session=False)
         db.query(Batch).filter(Batch.id == bid).delete(synchronize_session=False)
-        db.query(ProductVariant).filter(ProductVariant.id == variant.id).delete(synchronize_session=False)
-        db.query(Product).filter(Product.id == product.id).delete(synchronize_session=False)
-        db.query(Organization).filter(Organization.id == org.id).delete(synchronize_session=False)
-        db.query(Category).filter(Category.id == category.id).delete(synchronize_session=False)
+        db.query(ProductVariant).filter(ProductVariant.id == vid).delete(synchronize_session=False)
+        db.query(Product).filter(Product.id == pid).delete(synchronize_session=False)
+        db.query(Organization).filter(Organization.id == oid).delete(synchronize_session=False)
+        db.query(Category).filter(Category.id == cid).delete(synchronize_session=False)
         db.commit(); db.close()
