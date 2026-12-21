@@ -1,9 +1,12 @@
 import uuid
 from datetime import date, datetime
+
 from sqlalchemy import String, Text, Date, DateTime, ForeignKey, Numeric, func
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.db.session import Base
+
 
 class Category(Base):
     __tablename__ = "categories"
@@ -13,6 +16,7 @@ class Category(Base):
     name_ar: Mapped[str] = mapped_column(String(200), nullable=False)
     name_fr: Mapped[str | None] = mapped_column(String(200))
     name_en: Mapped[str | None] = mapped_column(String(200))
+
 
 class Product(Base):
     __tablename__ = "products"
@@ -26,6 +30,7 @@ class Product(Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
 class ProductVariant(Base):
     __tablename__ = "product_variants"
 
@@ -36,6 +41,7 @@ class ProductVariant(Base):
     net_quantity: Mapped[float | None] = mapped_column(Numeric(14, 3))
     unit_code: Mapped[str | None] = mapped_column(String(30))
     attributes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
 
 class Batch(Base):
     __tablename__ = "batches"
@@ -48,6 +54,7 @@ class Batch(Base):
     expiry_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="registered")
 
+
 class EvidenceRecord(Base):
     __tablename__ = "evidence_records"
 
@@ -59,4 +66,4 @@ class EvidenceRecord(Base):
     file_storage_key: Mapped[str | None] = mapped_column(Text)
     file_sha256: Mapped[str | None] = mapped_column(String(64))
     verification_status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
-    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
