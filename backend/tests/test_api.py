@@ -191,3 +191,79 @@ def test_batch_number_lookup_rejects_blank_values():
         response = client.get("/api/v1/batches/verification?batch_number=%20%20")
 
     assert response.status_code == 422
+
+
+def test_organization_registration_is_pending_and_not_publicly_listed():
+    legal_name = f"مؤسسة اختبار {uuid.uuid4().hex[:10]}"
+    payload = {
+        "legal_name": legal_name,
+        "trade_name": "اسم تجاري اختباري",
+        "organization_type": "manufacturer",
+        "country_code": "dz",
+    }
+
+    with TestClient(app) as client:
+        submitted = client.post("/api/v1/organizations", json=payload)
+        directory = client.get("/api/v1/organizations")
+
+    assert submitted.status_code == 201
+    submitted_data = submitted.json()["data"]
+    assert submitted_data["status"] == "pending"
+    assert submitted_data["legal_name"] == legal_name
+    assert all(item["legal_name"] != legal_name for item in directory.json()["data"])
+
+    db = SessionLocal()
+    try:
+        from app.models.organization import Organization
+        db.query(Organization).filter(Organization.id == uuid.UUID(submitted_data["id"])).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_organization_registration_rejects_unknown_type():
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/organizations",
+            json={
+                "legal_name": f"مؤسسة غير صالحة {uuid.uuid4().hex[:8]}",
+                "organization_type": "unknown_type",
+                "country_code": "DZ",
+            },
+        )
+
+    assert response.status_code == 422
+
+
+def test_organization_registration_rejects_duplicate_legal_name():
+    from app.models.organization import Organization
+
+    legal_name = f"مؤسسة مكررة {uuid.uuid4().hex[:8]}"
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=legal_name,
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(organization)
+    db.commit()
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/organizations",
+                json={
+                    "legal_name": legal_name,
+                    "organization_type": "manufacturer",
+                    "country_code": "DZ",
+                },
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
