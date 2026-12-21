@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
 from app.models.catalog import Category, Product, ProductVariant
+from app.models.organization import Organization
 
 router = APIRouter(prefix="/api/v1", tags=["Catalog"])
 
@@ -68,7 +69,14 @@ def list_products(
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
 ):
-    statement = select(Product).where(Product.status == "published")
+    approved_organization_ids = select(Organization.id).where(Organization.status == "approved")
+    statement = select(Product).where(
+        Product.status == "published",
+        or_(
+            Product.organization_id.is_(None),
+            Product.organization_id.in_(approved_organization_ids),
+        ),
+    )
     if category_id:
         statement = statement.where(Product.category_id == category_id)
     if q:
@@ -91,6 +99,12 @@ def get_product(product_id: UUID, db: Session = Depends(get_db)):
         select(Product).where(
             Product.id == product_id,
             Product.status == "published",
+            or_(
+                Product.organization_id.is_(None),
+                Product.organization_id.in_(
+                    select(Organization.id).where(Organization.status == "approved")
+                ),
+            ),
         )
     )
     if product is None:
