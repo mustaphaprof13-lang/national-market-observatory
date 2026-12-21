@@ -8,6 +8,8 @@ from app.db.session import Base, SessionLocal, engine
 from app.main import app
 from app.models.catalog import Batch, Category, EvidenceRecord, Product, ProductVariant
 from app.models.organization import Organization
+from app.models.accreditation import LaboratoryAccreditation
+from app.models.accreditation_audit import AccreditationAuditLog
 
 
 @pytest.fixture
@@ -611,7 +613,7 @@ def test_batch_submission_review_and_evidence_workflow(published_batch, monkeypa
         evidence = client.post(
             f"/api/v1/batches/{batch_id}/evidence/admin/submit",
             headers=headers,
-            json={"evidence_type": "lab_report"},
+            json={"evidence_type": "certificate"},
         )
         assert evidence.status_code == 201
         evidence_data = evidence.json()["data"]
@@ -689,5 +691,180 @@ def test_batch_evidence_cannot_be_verified_before_batch_approval(published_batch
         cleanup = SessionLocal()
         cleanup.query(EvidenceRecord).filter(EvidenceRecord.id == evidence_id).delete()
         cleanup.query(Batch).filter(Batch.id == batch_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_laboratory_accreditation_review_and_lab_evidence(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    headers = {"X-Admin-Key": "test-admin-secret"}
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    laboratory = Organization(
+        legal_name=f"مخبر معتمد للاختبار {suffix}",
+        trade_name="مخبر الاختبار",
+        organization_type="laboratory",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(laboratory)
+    db.commit()
+    laboratory_id = laboratory.id
+    db.close()
+
+    accreditation_id = None
+    evidence_id = None
+    try:
+        with TestClient(app) as client:
+            submission = client.post(
+                "/api/v1/accreditations/admin/submit",
+                headers=headers,
+                json={
+                    "organization_id": str(laboratory_id),
+                    "accreditation_number": f"ACC-{suffix}",
+                    "accreditation_body": "جهة اعتماد اختبارية",
+                    "scope": "تحاليل مطابقة المنتجات الغذائية",
+                    "issue_date": "2025-01-01",
+                    "expiry_date": "2030-01-01",
+                },
+            )
+            assert submission.status_code == 201
+            accreditation_id = uuid.UUID(submission.json()["data"]["id"])
+            assert submission.json()["data"]["status"] == "pending"
+
+            public_before = client.get("/api/v1/accreditations")
+            pending = client.get("/api/v1/accreditations/admin/pending", headers=headers)
+            assert public_before.status_code == 200
+            assert str(accreditation_id) not in {item["id"] for item in public_before.json()["data"]}
+            assert any(item["id"] == str(accreditation_id) for item in pending.json()["data"])
+
+            approved = client.patch(
+                f"/api/v1/accreditations/{accreditation_id}/review",
+                headers=headers,
+                json={"status": "verified"},
+            )
+            public_after = client.get("/api/v1/accreditations")
+            assert approved.status_code == 200
+            assert approved.json()["data"]["is_current"] is True
+            assert str(accreditation_id) in {item["id"] for item in public_after.json()["data"]}
+
+            evidence = client.post(
+                f"/api/v1/batches/{published_batch['id']}/evidence/admin/submit",
+                headers=headers,
+                json={
+                    "evidence_type": "lab_report",
+                    "source_organization_id": str(laboratory_id),
+                },
+            )
+            assert evidence.status_code == 201
+            evidence_id = uuid.UUID(evidence.json()["data"]["id"])
+            assert evidence.json()["data"]["verification_status"] == "pending"
+
+            evidence_review = client.patch(
+                f"/api/v1/batches/evidence/{evidence_id}/review",
+                headers=headers,
+                json={"status": "verified"},
+            )
+            public_batch = client.get(f"/api/v1/batches/{published_batch['id']}/verification")
+            audit = client.get("/api/v1/accreditations/admin/audit", headers=headers)
+
+        assert evidence_review.status_code == 200
+        lab_reports = [
+            item for item in public_batch.json()["data"]["verified_evidence"]
+            if item["type"] == "lab_report"
+        ]
+        assert len(lab_reports) == 1
+        assert lab_reports[0]["issuer"] == "مخبر الاختبار"
+        assert lab_reports[0]["accreditation_number"] == f"ACC-{suffix}"
+        assert lab_reports[0]["accreditation_body"] == "جهة اعتماد اختبارية"
+        assert audit.status_code == 200
+        events = [
+            item for item in audit.json()["data"]
+            if item["accreditation_id"] == str(accreditation_id)
+        ]
+        assert {item["action"] for item in events} == {
+            "accreditation_submission", "accreditation_review"
+        }
+    finally:
+        cleanup = SessionLocal()
+        if evidence_id is not None:
+            cleanup.query(EvidenceRecord).filter(EvidenceRecord.id == evidence_id).delete()
+        if accreditation_id is not None:
+            cleanup.query(AccreditationAuditLog).filter(
+                AccreditationAuditLog.accreditation_id == accreditation_id
+            ).delete()
+            cleanup.query(LaboratoryAccreditation).filter(
+                LaboratoryAccreditation.id == accreditation_id
+            ).delete()
+        cleanup.query(Organization).filter(Organization.id == laboratory_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_lab_report_requires_current_accredited_laboratory(published_batch, monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    laboratory = Organization(
+        legal_name=f"مخبر بلا اعتماد {uuid.uuid4().hex[:10]}",
+        organization_type="laboratory",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(laboratory)
+    db.commit()
+    laboratory_id = laboratory.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                f"/api/v1/batches/{published_batch['id']}/evidence/admin/submit",
+                headers={"X-Admin-Key": "test-admin-secret"},
+                json={
+                    "evidence_type": "lab_report",
+                    "source_organization_id": str(laboratory_id),
+                },
+            )
+        assert response.status_code == 400
+        assert "اعتمادًا ساريًا" in response.json()["detail"]
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == laboratory_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_accreditation_submission_rejects_non_laboratory_organization(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"موزع وليس مخبر {uuid.uuid4().hex[:10]}",
+        organization_type="distributor",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(organization)
+    db.commit()
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/accreditations/admin/submit",
+                headers={"X-Admin-Key": "test-admin-secret"},
+                json={
+                    "organization_id": str(organization_id),
+                    "accreditation_number": f"NOTLAB-{uuid.uuid4().hex[:8]}",
+                    "accreditation_body": "جهة اعتماد",
+                    "scope": "نطاق اختبار",
+                    "issue_date": "2025-01-01",
+                    "expiry_date": "2030-01-01",
+                },
+            )
+        assert response.status_code == 400
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
         cleanup.commit()
         cleanup.close()
