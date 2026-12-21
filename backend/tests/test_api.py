@@ -345,8 +345,10 @@ def test_organization_admin_review_requires_valid_key(monkeypatch):
             "/api/v1/organizations/admin/pending",
             headers={"X-Admin-Key": "wrong-secret"},
         )
+        audit_without_key = client.get("/api/v1/organizations/admin/audit")
     assert missing_key.status_code == 401
     assert wrong_key.status_code == 401
+    assert audit_without_key.status_code == 401
 
 
 def test_admin_can_review_pending_organization_and_publish_it(monkeypatch):
@@ -374,12 +376,23 @@ def test_admin_can_review_pending_organization_and_publish_it(monkeypatch):
                 headers=headers,
             )
             directory = client.get("/api/v1/organizations")
+            audit = client.get("/api/v1/organizations/admin/audit", headers=headers)
 
         assert pending.status_code == 200
         assert any(item["id"] == str(organization_id) for item in pending.json()["data"])
         assert reviewed.status_code == 200
         assert reviewed.json()["data"]["status"] == "approved"
         assert any(item["legal_name"] == legal_name for item in directory.json()["data"])
+        assert audit.status_code == 200
+        matching_events = [
+            item for item in audit.json()["data"]
+            if item["organization_id"] == str(organization_id)
+        ]
+        assert len(matching_events) == 1
+        assert matching_events[0]["actor"] == "admin"
+        assert matching_events[0]["action"] == "organization_review"
+        assert matching_events[0]["previous_status"] == "pending"
+        assert matching_events[0]["new_status"] == "approved"
     finally:
         cleanup = SessionLocal()
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()
