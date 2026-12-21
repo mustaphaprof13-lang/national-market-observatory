@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Download repository source
         run: |
-          wget -q https://codeload.github.com/mustaphaprof13-lang/national-market-observatory/tar.gz/refs/heads/main -O source.tar.gz
+          wget -q https://codeload.github.com/mustaphaprof13-lang/national-market-observatory/tar.gz/${GITHUB_SHA} -O source.tar.gz
           mkdir source
           tar -xzf source.tar.gz --strip-components=1 -C source
 
