@@ -63,4 +63,4 @@ jobs:
 
       - name: Run API tests
         working-directory: source/backend
-        run: pytest -q
+        run: PYTHONPATH=. pytest -q
