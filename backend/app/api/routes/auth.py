@@ -1,6 +1,8 @@
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from app.models.auth_token import AuthActionToken
+from app.core.email import send_account_email
 from uuid import UUID
 
 import jwt
@@ -16,6 +18,7 @@ from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.organization import Organization
 from app.models.organization_user import OrganizationUser
+from app.api.routes.account_recovery import issue_token, deliver_token
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Organization authentication"])
 password_hasher = PasswordHash.recommended()
@@ -142,7 +145,7 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
     db.refresh(user)
     return {
         "success": True,
-        "message": "تم استلام طلب الحساب؛ لن يُفعّل قبل مراجعة الإدارة",
+        "message": "تم استلام طلب الحساب وإرسال رابط تأكيد البريد؛ لن يُفعّل قبل تأكيد البريد واعتماد الإدارة",
         "data": {"id": str(user.id), "email": user.email, "status": user.status},
     }
 
