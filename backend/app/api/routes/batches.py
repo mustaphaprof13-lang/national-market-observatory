@@ -7,6 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
+from app.api.routes.auth import get_current_user
+from app.models.organization_user import OrganizationUser
 from app.db.session import SessionLocal
 from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
 from app.models.batch_audit import BatchAuditLog
@@ -58,7 +60,7 @@ class EvidenceReview(BaseModel):
     status: str = Field(pattern=r"^(verified|rejected)$")
 
 
-def _audit(db: Session, batch_id: UUID, action: str, previous: str, new: str):
+def _audit(db: Session, batch_id: UUID, action: str, previous: str, new: str, actor: str = "admin"):
     db.add(BatchAuditLog(
         batch_id=batch_id,
         actor="admin",
@@ -137,6 +139,71 @@ def _published_batch_statement():
         .join(Product, ProductVariant.product_id == Product.id)
         .where(Product.status == "published", Batch.status == "registered")
     )
+
+
+@router.post("/batches/me", status_code=status.HTTP_201_CREATED)
+def submit_organization_batch(payload: BatchSubmission, user: OrganizationUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    variant = db.get(ProductVariant, payload.variant_id)
+    if variant is None:
+        raise HTTPException(status_code=404, detail="نسخة المنتج غير موجودة")
+    product = db.get(Product, variant.product_id)
+    if product is None or product.organization_id != user.organization_id:
+        raise HTTPException(status_code=404, detail="نسخة المنتج ليست ضمن مؤسستك")
+    if product.status != "published":
+        raise HTTPException(status_code=409, detail="لا يمكن تسجيل دفعة إلا لمنتج منشور")
+    organization = db.get(Organization, user.organization_id)
+    if organization is None or organization.status != "approved":
+        raise HTTPException(status_code=403, detail="المؤسسة غير معتمدة أو موقوفة")
+    batch = Batch(variant_id=variant.id, manufacturer_id=organization.id, batch_number=payload.batch_number,
+                  production_date=payload.production_date, expiry_date=payload.expiry_date, status="pending")
+    db.add(batch); db.flush()
+    _audit(db, batch.id, "organization_batch_submission", "new", "pending", actor=str(user.id))
+    db.commit(); db.refresh(batch)
+    return {"success": True, "message": "تم تسجيل الدفعة وهي قيد المراجعة الإدارية",
+            "data": {"id": str(batch.id), "variant_id": str(batch.variant_id), "batch_number": batch.batch_number,
+                     "production_date": batch.production_date.isoformat() if batch.production_date else None,
+                     "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None, "status": batch.status}}
+
+
+@router.get("/batches/me")
+def list_organization_batches(limit: int = Query(default=20, ge=1, le=100), offset: int = Query(default=0, ge=0),
+                              user: OrganizationUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.execute(select(Batch, ProductVariant, Product).join(ProductVariant, Batch.variant_id == ProductVariant.id)
+        .join(Product, ProductVariant.product_id == Product.id).where(Product.organization_id == user.organization_id)
+        .order_by(Batch.id.desc()).limit(limit).offset(offset)).all()
+    return {"success": True, "data": [{"id": str(batch.id), "batch_number": batch.batch_number, "status": batch.status,
+        "production_date": batch.production_date.isoformat() if batch.production_date else None,
+        "expiry_date": batch.expiry_date.isoformat() if batch.expiry_date else None, "product_id": str(product.id),
+        "product_name": product.product_name, "variant_id": str(variant.id), "variant_name": variant.variant_name}
+        for batch, variant, product in rows], "meta": {"limit": limit, "offset": offset, "count": len(rows)}}
+
+
+@router.post("/batches/{batch_id}/evidence/me", status_code=status.HTTP_201_CREATED)
+def submit_organization_batch_evidence(batch_id: UUID, payload: EvidenceSubmission,
+                                       user: OrganizationUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    organization = db.get(Organization, user.organization_id); batch = db.get(Batch, batch_id)
+    if organization is None or organization.status != "approved" or batch is None:
+        raise HTTPException(status_code=404, detail="الدفعة أو المؤسسة غير موجودة")
+    variant = db.get(ProductVariant, batch.variant_id); product = db.get(Product, variant.product_id) if variant else None
+    is_manufacturer = product is not None and product.organization_id == organization.id
+    if payload.evidence_type == "lab_report":
+        if organization.organization_type != "laboratory":
+            raise HTTPException(status_code=403, detail="تقارير التحليل لا يقدمها إلا حساب مخبر")
+        active = db.scalar(select(LaboratoryAccreditation.id).where(LaboratoryAccreditation.organization_id == organization.id,
+            LaboratoryAccreditation.status == "verified", LaboratoryAccreditation.expiry_date >= date.today()))
+        if active is None: raise HTTPException(status_code=403, detail="المخبر لا يملك اعتمادًا ساريًا")
+        if batch.status != "registered": raise HTTPException(status_code=409, detail="لا يمكن إرفاق تقرير مخبري قبل اعتماد الدفعة")
+    else:
+        if not is_manufacturer: raise HTTPException(status_code=403, detail="يمكن للمؤسسة إرفاق أدلة دفعات منتجاتها فقط")
+        if batch.status not in {"pending", "registered"}: raise HTTPException(status_code=409, detail="الدفعة غير متاحة لإضافة دليل")
+    evidence = EvidenceRecord(evidence_type=payload.evidence_type, subject_type="batch", subject_id=batch.id,
+        source_organization_id=organization.id, verification_status="pending")
+    db.add(evidence); db.flush()
+    _audit(db, batch.id, "organization_evidence_submission", "none", "pending", actor=str(user.id))
+    db.commit(); db.refresh(evidence)
+    return {"success": True, "message": "تم تسجيل الدليل وهو بانتظار التحقق الإداري",
+        "data": {"id": str(evidence.id), "batch_id": str(batch.id), "evidence_type": evidence.evidence_type,
+                 "verification_status": evidence.verification_status}}
 
 
 @router.post(
