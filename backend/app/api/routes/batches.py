@@ -10,6 +10,8 @@ from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
 from app.models.batch_audit import BatchAuditLog
+from app.models.accreditation import LaboratoryAccreditation
+from app.models.organization import Organization
 
 router = APIRouter(prefix="/api/v1", tags=["Traceability"])
 
@@ -77,6 +79,29 @@ def _verification_payload(batch: Batch, variant: ProductVariant, product: Produc
         .order_by(EvidenceRecord.created_at.desc())
     ).all()
 
+    public_evidence = []
+    for item in evidence_records:
+        record = {
+            "type": item.evidence_type,
+            "verified_at": item.created_at.isoformat() if item.created_at else None,
+        }
+        if item.source_organization_id:
+            issuer = db.get(Organization, item.source_organization_id)
+            accreditation = db.scalar(
+                select(LaboratoryAccreditation).where(
+                    LaboratoryAccreditation.organization_id == item.source_organization_id,
+                    LaboratoryAccreditation.status == "verified",
+                    LaboratoryAccreditation.expiry_date >= date.today(),
+                ).order_by(LaboratoryAccreditation.expiry_date.desc())
+            )
+            if issuer is None or issuer.status != "approved" or accreditation is None:
+                continue
+            record["issuer"] = issuer.trade_name or issuer.legal_name
+            record["accreditation_number"] = accreditation.accreditation_number
+            record["accreditation_body"] = accreditation.accreditation_body
+            record["accreditation_scope"] = accreditation.scope
+        public_evidence.append(record)
+
     return {
         "success": True,
         "data": {
@@ -99,13 +124,7 @@ def _verification_payload(batch: Batch, variant: ProductVariant, product: Produc
                 "net_quantity": float(variant.net_quantity) if variant.net_quantity is not None else None,
                 "unit_code": variant.unit_code,
             },
-            "verified_evidence": [
-                {
-                    "type": item.evidence_type,
-                    "verified_at": item.created_at.isoformat() if item.created_at else None,
-                }
-                for item in evidence_records
-            ],
+            "verified_evidence": public_evidence,
         },
         "notice": "العثور على سجل إلكتروني لا يثبت وحده أصالة المنتج أو سلامته؛ يرجى قراءة حالة الدفعة والأدلة المعروضة.",
     }
@@ -231,11 +250,24 @@ def submit_batch_evidence(
     batch = db.get(Batch, batch_id)
     if batch is None or batch.status not in {"pending", "registered"}:
         raise HTTPException(status_code=404, detail="الدفعة غير موجودة أو غير متاحة لإضافة دليل")
+    if payload.evidence_type == "lab_report" and payload.source_organization_id is None:
+        raise HTTPException(status_code=400, detail="يجب تحديد المخبر المصدر لتقرير التحليل")
     if payload.source_organization_id is not None:
-        from app.models.organization import Organization
         source = db.get(Organization, payload.source_organization_id)
         if source is None or source.status != "approved":
             raise HTTPException(status_code=400, detail="جهة إصدار الدليل غير موجودة أو غير معتمدة")
+        if payload.evidence_type == "lab_report":
+            if source.organization_type != "laboratory":
+                raise HTTPException(status_code=400, detail="مصدر تقرير التحليل يجب أن يكون مخبرًا")
+            active_accreditation = db.scalar(
+                select(LaboratoryAccreditation.id).where(
+                    LaboratoryAccreditation.organization_id == source.id,
+                    LaboratoryAccreditation.status == "verified",
+                    LaboratoryAccreditation.expiry_date >= date.today(),
+                )
+            )
+            if active_accreditation is None:
+                raise HTTPException(status_code=400, detail="المخبر لا يملك اعتمادًا ساريًا في المرصد")
 
     evidence = EvidenceRecord(
         evidence_type=payload.evidence_type,
