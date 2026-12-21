@@ -31,8 +31,7 @@ def test_admin_batch_and_evidence_review_audit_and_visibility(monkeypatch):
     headers = {"X-Admin-Key": "review-test-key"}
     try:
         with TestClient(app) as client:
-            assert client.get("/api/v1/admin/reviews/batches/pending").status_code == 200
-            assert client.patch(f"/api/v1/admin/reviews/batches/{bid}", json={"status":"registered"}, headers=headers).status_code == 401 if False else True
+            assert client.get("/api/v1/admin/reviews/batches/pending", headers=headers).status_code == 200
             assert client.patch(f"/api/v1/admin/reviews/batches/{bid}", json={"status":"registered"}, headers=headers).status_code == 200
             assert client.patch(f"/api/v1/admin/reviews/evidence/{eid}", json={"status":"verified"}, headers=headers).status_code == 200
             audit = client.get("/api/v1/admin/reviews/audit", headers=headers)
