@@ -70,6 +70,16 @@ def test_organization_account_requires_admin_approval_and_uses_bearer_token(monk
             assert profile.json()["data"]["role"] == "organization_admin"
             assert client.get("/api/v1/auth/me").status_code == 401
 
+            db = SessionLocal()
+            organization_record = db.get(Organization, organization_id)
+            organization_record.status = "rejected"
+            db.commit()
+            db.close()
+            disabled_org_profile = client.get(
+                "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
+            )
+            assert disabled_org_profile.status_code == 401
+
         db = SessionLocal()
         saved_user = db.get(OrganizationUser, user_id)
         assert saved_user is not None
