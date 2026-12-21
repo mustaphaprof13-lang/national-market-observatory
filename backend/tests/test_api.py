@@ -435,3 +435,125 @@ def test_admin_cannot_review_organization_twice(monkeypatch):
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()
         cleanup.commit()
         cleanup.close()
+
+
+def test_product_submission_requires_admin_key(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/products/admin/submit",
+            json={
+                "organization_id": str(uuid.uuid4()),
+                "category_id": str(uuid.uuid4()),
+                "product_name": "منتج تجريبي",
+                "country_of_origin": "DZ",
+            },
+        )
+    assert response.status_code == 401
+
+
+def test_only_approved_organizations_can_submit_products(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"product-pending-{suffix}", name_ar="تصنيف منتج")
+    organization = Organization(
+        legal_name=f"مؤسسة غير معتمدة {suffix}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add_all([category, organization])
+    db.commit()
+    category_id = category.id
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/products/admin/submit",
+                headers={"X-Admin-Key": "test-admin-secret"},
+                json={
+                    "organization_id": str(organization_id),
+                    "category_id": str(category_id),
+                    "product_name": "منتج مؤسسة غير معتمدة",
+                    "country_of_origin": "DZ",
+                },
+            )
+        assert response.status_code == 400
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.query(Category).filter(Category.id == category_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_product_submission_review_and_audit_workflow(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"product-review-{suffix}", name_ar="تصنيف مراجعة")
+    organization = Organization(
+        legal_name=f"مؤسسة منتج معتمدة {suffix}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add_all([category, organization])
+    db.commit()
+    category_id = category.id
+    organization_id = organization.id
+    db.close()
+
+    product_id = None
+    try:
+        with TestClient(app) as client:
+            headers = {"X-Admin-Key": "test-admin-secret"}
+            submitted = client.post(
+                "/api/v1/products/admin/submit",
+                headers=headers,
+                json={
+                    "organization_id": str(organization_id),
+                    "category_id": str(category_id),
+                    "product_name": "منتج ينتظر الاعتماد",
+                    "description": "وصف اختباري",
+                    "country_of_origin": "dz",
+                },
+            )
+            assert submitted.status_code == 201
+            submitted_data = submitted.json()["data"]
+            product_id = uuid.UUID(submitted_data["id"])
+            assert submitted_data["status"] == "pending"
+
+            pending = client.get("/api/v1/products/admin/pending", headers=headers)
+            public_before = client.get("/api/v1/products")
+            assert pending.status_code == 200
+            assert any(item["id"] == str(product_id) for item in pending.json()["data"])
+            assert str(product_id) not in {item["id"] for item in public_before.json()["data"]}
+
+            reviewed = client.patch(
+                f"/api/v1/products/{product_id}/review",
+                headers=headers,
+                json={"status": "published"},
+            )
+            public_after = client.get("/api/v1/products")
+            audit = client.get("/api/v1/products/admin/audit", headers=headers)
+
+        assert reviewed.status_code == 200
+        assert reviewed.json()["data"]["status"] == "published"
+        assert str(product_id) in {item["id"] for item in public_after.json()["data"]}
+        assert audit.status_code == 200
+        events = [item for item in audit.json()["data"] if item["product_id"] == str(product_id)]
+        assert len(events) == 1
+        assert events[0]["previous_status"] == "pending"
+        assert events[0]["new_status"] == "published"
+    finally:
+        cleanup = SessionLocal()
+        if product_id is not None:
+            cleanup.query(Product).filter(Product.id == product_id).delete()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.query(Category).filter(Category.id == category_id).delete()
+        cleanup.commit()
+        cleanup.close()
