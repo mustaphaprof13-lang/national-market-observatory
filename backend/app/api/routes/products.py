@@ -6,6 +6,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
+from app.api.routes.auth import get_current_user
+from app.models.organization_user import OrganizationUser
 from app.db.session import SessionLocal
 from app.models.catalog import Category, Product, ProductVariant
 from app.models.organization import Organization
@@ -26,6 +28,25 @@ class ProductSubmission(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     organization_id: UUID
+    category_id: UUID
+    product_name: str = Field(min_length=2, max_length=300)
+    description: str | None = Field(default=None, max_length=10000)
+    country_of_origin: str | None = Field(default=None, min_length=2, max_length=2)
+
+    @field_validator("country_of_origin")
+    @classmethod
+    def normalize_country_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.upper()
+        if not normalized.isalpha() or len(normalized) != 2 or not normalized.isascii():
+            raise ValueError("رمز بلد المنشأ يجب أن يتكون من حرفين لاتينيين")
+        return normalized
+
+
+class OrganizationProductSubmission(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
     category_id: UUID
     product_name: str = Field(min_length=2, max_length=300)
     description: str | None = Field(default=None, max_length=10000)
@@ -210,6 +231,85 @@ def review_product(
             "status": product.status,
         },
     }
+
+
+@router.post("/products/me", status_code=status.HTTP_201_CREATED)
+def submit_organization_product(
+    payload: OrganizationProductSubmission,
+    user: OrganizationUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == user.organization_id,
+            Organization.status == "approved",
+        )
+    )
+    if organization is None:
+        raise HTTPException(status_code=403, detail="المؤسسة غير معتمدة أو موقوفة")
+    category = db.get(Category, payload.category_id)
+    if category is None:
+        raise HTTPException(status_code=404, detail="التصنيف غير موجود")
+
+    product = Product(
+        organization_id=organization.id,
+        category_id=category.id,
+        product_name=payload.product_name,
+        description=payload.description or None,
+        country_of_origin=payload.country_of_origin,
+        status="pending",
+    )
+    db.add(product)
+    db.commit()
+    db.refresh(product)
+    return {
+        "success": True,
+        "message": "تم استلام المنتج وهو قيد المراجعة الإدارية",
+        "data": product_payload(product),
+    }
+
+
+@router.get("/products/me")
+def list_organization_products(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: OrganizationUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    products = db.scalars(
+        select(Product)
+        .where(Product.organization_id == user.organization_id)
+        .order_by(Product.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [product_payload(item) for item in products],
+        "meta": {"limit": limit, "offset": offset, "count": len(products)},
+    }
+
+
+@router.get("/products/me/{product_id}")
+def get_organization_product(
+    product_id: UUID,
+    user: OrganizationUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    product = db.scalar(
+        select(Product).where(
+            Product.id == product_id,
+            Product.organization_id == user.organization_id,
+        )
+    )
+    if product is None:
+        raise HTTPException(status_code=404, detail="المنتج غير موجود ضمن مؤسستك")
+    variants = db.scalars(
+        select(ProductVariant)
+        .where(ProductVariant.product_id == product.id)
+        .order_by(ProductVariant.variant_name)
+    ).all()
+    return {"success": True, "data": product_payload(product, variants)}
 
 
 @router.get("/products")
