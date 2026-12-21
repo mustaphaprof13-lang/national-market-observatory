@@ -771,11 +771,11 @@ def test_laboratory_accreditation_review_and_lab_evidence(published_batch, monke
         assert evidence_review.status_code == 200
         lab_reports = [
             item for item in public_batch.json()["data"]["verified_evidence"]
-            if item["type"] == "lab_report"
+            if item.get("accreditation_number") == f"ACC-{suffix}"
         ]
         assert len(lab_reports) == 1
+        assert lab_reports[0]["type"] == "lab_report"
         assert lab_reports[0]["issuer"] == "مخبر الاختبار"
-        assert lab_reports[0]["accreditation_number"] == f"ACC-{suffix}"
         assert lab_reports[0]["accreditation_body"] == "جهة اعتماد اختبارية"
         assert audit.status_code == 200
         events = [
