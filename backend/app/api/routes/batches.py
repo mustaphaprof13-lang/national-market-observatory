@@ -63,7 +63,7 @@ class EvidenceReview(BaseModel):
 def _audit(db: Session, batch_id: UUID, action: str, previous: str, new: str, actor: str = "admin"):
     db.add(BatchAuditLog(
         batch_id=batch_id,
-        actor="admin",
+        actor=actor,
         action=action,
         previous_status=previous,
         new_status=new,
