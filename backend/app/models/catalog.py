@@ -1,4 +1,5 @@
 import uuid
+from datetime import date, datetime
 from sqlalchemy import String, Text, Date, DateTime, ForeignKey, Numeric, func
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -23,7 +24,7 @@ class Product(Base):
     description: Mapped[str | None] = mapped_column(Text)
     country_of_origin: Mapped[str | None] = mapped_column(String(2))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
-    created_at: Mapped[DateTime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 class ProductVariant(Base):
     __tablename__ = "product_variants"
@@ -43,8 +44,8 @@ class Batch(Base):
     variant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("product_variants.id"), nullable=False)
     manufacturer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"))
     batch_number: Mapped[str] = mapped_column(String(150), nullable=False)
-    production_date: Mapped[Date | None] = mapped_column(Date)
-    expiry_date: Mapped[Date | None] = mapped_column(Date)
+    production_date: Mapped[date | None] = mapped_column(Date)
+    expiry_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="registered")
 
 class EvidenceRecord(Base):
