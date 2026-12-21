@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from app.core.config import settings
+from app.core.rate_limit import AuthRateLimitMiddleware
 from app.db.session import engine, Base
 from app import models
 from app.api.routes.products import router as catalog_router
@@ -15,6 +16,7 @@ app = FastAPI(
     version="0.1.0",
     description="المرصد الوطني للسوق الجزائرية"
 )
+app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60)
 
 
 @app.on_event("startup")
