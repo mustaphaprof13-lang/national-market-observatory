@@ -1,10 +1,13 @@
 import re
+import secrets
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Header
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.organization import Organization
 
@@ -52,6 +55,24 @@ class OrganizationSubmission(BaseModel):
         if not re.fullmatch(r"[A-Z]{2}", normalized):
             raise ValueError("رمز الدولة يجب أن يتكون من حرفين")
         return normalized
+
+
+class OrganizationReview(BaseModel):
+    status: str = Field(pattern=r"^(approved|rejected)$")
+
+
+def require_admin(x_admin_key: str | None = Header(default=None, alias="X-Admin-Key")):
+    configured_key = settings.admin_api_key
+    if not configured_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="لم يتم إعداد مفتاح الإدارة في بيئة الخادم",
+        )
+    if not x_admin_key or not secrets.compare_digest(x_admin_key, configured_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="مفتاح الإدارة غير صالح",
+        )
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -121,4 +142,67 @@ def list_approved_organizations(
             for item in organizations
         ],
         "meta": {"limit": limit, "offset": offset, "count": len(organizations)},
+    }
+
+
+
+@router.get("/admin/pending", dependencies=[Depends(require_admin)])
+def list_pending_organizations(
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    organizations = db.scalars(
+        select(Organization)
+        .where(Organization.status == "pending")
+        .order_by(Organization.created_at.asc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(item.id),
+                "legal_name": item.legal_name,
+                "trade_name": item.trade_name,
+                "organization_type": item.organization_type,
+                "country_code": item.country_code,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            }
+            for item in organizations
+        ],
+        "meta": {"limit": limit, "offset": offset, "count": len(organizations)},
+    }
+
+
+@router.patch("/{organization_id}/review", dependencies=[Depends(require_admin)])
+def review_organization(
+    organization_id: UUID,
+    payload: OrganizationReview,
+    db: Session = Depends(get_db),
+):
+    organization = db.scalar(
+        select(Organization).where(
+            Organization.id == organization_id,
+            Organization.status == "pending",
+        )
+    )
+    if organization is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="طلب المؤسسة غير موجود أو سبق البت فيه",
+        )
+
+    organization.status = payload.status
+    db.commit()
+    db.refresh(organization)
+    return {
+        "success": True,
+        "message": "تم تحديث حالة طلب المؤسسة",
+        "data": {
+            "id": str(organization.id),
+            "legal_name": organization.legal_name,
+            "status": organization.status,
+        },
     }
