@@ -5,6 +5,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     database_url: str
     secret_key: str
+    admin_api_key: str | None = None
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
