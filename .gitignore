@@ -16,3 +16,7 @@ htmlcov/
 .vscode/
 .idea/
 .DS_Store
+
+# Local database backups (sensitive)
+/backups/
+*.dump
