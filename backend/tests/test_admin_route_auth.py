@@ -1,0 +1,50 @@
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.main import app
+
+
+ADMIN_ROUTES = [
+    ("GET", "/api/v1/organizations/admin/pending", None),
+    ("GET", "/api/v1/organizations/admin/audit", None),
+    ("PATCH", f"/api/v1/organizations/{uuid.uuid4()}/review", {"status": "approved"}),
+    ("GET", "/api/v1/auth/admin/pending", None),
+    ("PATCH", f"/api/v1/auth/admin/{uuid.uuid4()}/review", {"status": "approved"}),
+    ("GET", "/api/v1/products/admin/pending", None),
+    ("GET", "/api/v1/products/admin/audit", None),
+    ("PATCH", f"/api/v1/products/{uuid.uuid4()}/review", {"status": "published"}),
+    ("GET", "/api/v1/admin/reviews/batches/pending", None),
+    ("PATCH", f"/api/v1/admin/reviews/batches/{uuid.uuid4()}", {"status": "registered"}),
+    ("GET", "/api/v1/admin/reviews/evidence/pending", None),
+    ("GET", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}/file", None),
+    ("PATCH", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}", {"status": "verified"}),
+    ("GET", "/api/v1/admin/reviews/audit", None),
+]
+
+
+@pytest.mark.parametrize("method,path,payload", ADMIN_ROUTES)
+@pytest.mark.parametrize("admin_header", [None, "wrong-admin-key"])
+def test_admin_routes_reject_missing_or_invalid_admin_key(
+    monkeypatch, method, path, payload, admin_header
+):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-for-route-auth")
+    headers = {}
+    if admin_header is not None:
+        headers["X-Admin-Key"] = admin_header
+
+    with TestClient(app) as client:
+        response = client.request(method, path, json=payload, headers=headers)
+
+    assert response.status_code == 401, response.text
+
+
+def test_admin_routes_fail_closed_when_admin_key_is_not_configured(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "")
+
+    with TestClient(app) as client:
+        response = client.get("/api/v1/admin/reviews/batches/pending")
+
+    assert response.status_code == 503
