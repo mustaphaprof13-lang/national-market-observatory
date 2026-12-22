@@ -36,7 +36,10 @@ jobs:
           scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
           if len(scripts) != 1:
               raise SystemExit(f"Expected one inline script, found {len(scripts)}")
-          Path("/tmp/frontend.js").write_text(scripts[0], encoding="utf-8")
+          script = scripts[0]
+          if script.endswith(r"\n"):
+              script = script[:-2]
+          Path("/tmp/frontend.js").write_text(script, encoding="utf-8")
           PY
           node --check /tmp/frontend.js
       - name: Verify required public API routes are wired
