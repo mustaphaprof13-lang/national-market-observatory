@@ -26,6 +26,7 @@ jobs:
       # This repository uses GitHub's SHA-256 object format, which the
       # checkout action's Git client cannot currently fetch. Download the
       # source archive through the GitHub API instead of using git clone.
+      # No Git object negotiation is used, so SHA-256 repositories are supported.
       - name: Download source archive
         env:
           GH_TOKEN: ${{ github.token }}
