@@ -15,7 +15,7 @@ from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
 from app.models.batch_audit import BatchAuditLog
 from app.models.accreditation import LaboratoryAccreditation
 from app.models.organization import Organization
-from app.core import evidence_storage
+from app.core import evidence_storage, evidence_scanner
 
 router = APIRouter(prefix="/api/v1", tags=["Traceability"])
 
@@ -267,6 +267,12 @@ async def upload_organization_batch_evidence(
     if len(content) > MAX_EVIDENCE_FILE_BYTES:
         raise HTTPException(status_code=413, detail="الحد الأقصى لحجم الملف 10 ميغابايت")
     content_type = validate_evidence_file(file.content_type, content)
+    try:
+        clean = evidence_scanner.scan_evidence_file(content)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="خدمة فحص الملفات غير متاحة؛ لم يتم حفظ الملف")
+    if not clean:
+        raise HTTPException(status_code=422, detail="رفض نظام فحص البرمجيات الخبيثة هذا الملف")
     storage_key = f"evidence/{uuid4().hex}"
     try:
         evidence_storage.put_private_object(storage_key, content, content_type)
