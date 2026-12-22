@@ -41,7 +41,9 @@ jobs:
         working-directory: source
         env:
           POSTGRES_PASSWORD: ci-only-compose-validation
-        run: docker compose config --quiet
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
