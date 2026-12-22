@@ -27,6 +27,7 @@ def test_production_configuration_accepts_secure_values(monkeypatch):
     monkeypatch.setattr(settings, "smtp_username", "mailer")
     monkeypatch.setattr(settings, "smtp_password", "mail-secret")
     monkeypatch.setattr(settings, "smtp_from", "accounts@example")
+    monkeypatch.setattr(settings, "redis_url", "redis://redis:6379/0")
 
     validate_production_settings()
 
