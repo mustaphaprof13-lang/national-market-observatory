@@ -61,6 +61,13 @@ jobs:
         working-directory: source/backend
         run: PYTHONPATH=. alembic upgrade head
 
+      - name: Verify migration rollback and replay
+        working-directory: source/backend
+        run: |
+          PYTHONPATH=. alembic downgrade base
+          PYTHONPATH=. alembic upgrade head
+          PYTHONPATH=. alembic current
+
       - name: Compile Python files
         working-directory: source/backend
         run: python -m compileall -q app tests
