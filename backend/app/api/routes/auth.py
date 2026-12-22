@@ -11,6 +11,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -143,9 +144,15 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
         status="pending",
     )
     db.add(user)
-    db.flush()
-    verification_token = issue_token(db, user, "email_verification", timedelta(hours=24))
-    db.commit()
+    try:
+        db.flush()
+        verification_token = issue_token(db, user, "email_verification", timedelta(hours=24))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # The unique email constraint is the final guard against concurrent
+        # registrations that both pass the pre-insert existence check.
+        raise HTTPException(status_code=409, detail="هذا البريد الإلكتروني مسجل مسبقًا")
     db.refresh(user)
     try:
         deliver_token(user, verification_token, "email_verification")
