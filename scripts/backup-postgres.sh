@@ -10,8 +10,8 @@ BACKUP_DIR="${BACKUP_DIR:-./backups}"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-backup_file="$BACKUP_DIR/nmo-postgres-$timestamp.dump"
 umask 077
+backup_file="$(mktemp "$BACKUP_DIR/nmo-postgres-$timestamp.XXXXXX.dump")"
 
 cleanup() {
   if [[ -n "${backup_file:-}" && -f "$backup_file" ]]; then rm -f "$backup_file"; fi
