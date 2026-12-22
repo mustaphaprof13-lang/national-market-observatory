@@ -100,3 +100,82 @@ def test_password_reset_changes_password_and_consumes_token():
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_registration_issues_and_delivers_email_verification(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    db.query(OrganizationUser).filter(OrganizationUser.id == user_id).delete()
+    db.commit()
+    db.close()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: delivered.append((recipient, subject, body)),
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "organization_id": str(organization_id),
+                    "email": email,
+                    "password": "Registration-Strong-123!",
+                },
+            )
+            assert response.status_code == 201
+            assert response.json()["success"] is True
+        assert delivered and delivered[0][0] == email
+        assert "verify-email?token=" in delivered[0][2]
+        db = SessionLocal()
+        registered = db.query(OrganizationUser).filter(OrganizationUser.email == email).one()
+        token = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == registered.id,
+            AuthActionToken.purpose == "email_verification",
+        ).one()
+        assert registered.email_verified is False
+        assert token.token_hash not in delivered[0][2]
+        db.close()
+    finally:
+        db = SessionLocal()
+        registered = db.query(OrganizationUser).filter(OrganizationUser.email == email).first()
+        if registered:
+            db.query(AuthActionToken).filter(AuthActionToken.user_id == registered.id).delete()
+            db.delete(registered)
+        db.query(Organization).filter(Organization.id == organization_id).delete()
+        db.commit()
+        db.close()
+
+
+def test_login_requires_verified_email_and_approved_organization():
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    user = db.get(OrganizationUser, user_id)
+    user.status = "approved"
+    user.email_verified = False
+    db.commit()
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            denied = client.post(
+                "/api/v1/auth/login",
+                json={"email": email, "password": "Old-Password-123!"},
+            )
+            assert denied.status_code == 403
+            assert "تأكيد البريد" in denied.json()["detail"]
+
+            db = SessionLocal()
+            db.get(OrganizationUser, user_id).email_verified = True
+            db.commit()
+            db.close()
+            allowed = client.post(
+                "/api/v1/auth/login",
+                json={"email": email, "password": "Old-Password-123!"},
+            )
+            assert allowed.status_code == 200
+            assert allowed.json()["access_token"]
+    finally:
+        cleanup_account(organization_id, user_id)
