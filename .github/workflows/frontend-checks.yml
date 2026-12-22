@@ -51,6 +51,11 @@ jobs:
               "/api/v1/batches/verification?batch_number=",
               'id="market"',
               'id="verify"',
+              '/api/v1/products/me/',
+              '/api/v1/batches/me',
+              '/evidence/me',
+              'id="variantForm"',
+              'id="orgBatchForm"',
           ]
           missing = [item for item in required if item not in html]
           if missing:
