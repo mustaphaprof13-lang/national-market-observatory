@@ -949,3 +949,49 @@ def test_legacy_admin_batch_review_rejects_duplicate_number_across_variants(
         )
         cleanup.commit()
         cleanup.close()
+
+
+def test_legacy_evidence_review_rechecks_current_laboratory_accreditation(
+    published_batch, monkeypatch
+):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-for-legacy-evidence")
+    db = SessionLocal()
+    laboratory = Organization(
+        legal_name=f"مخبر بلا اعتماد عند المراجعة {uuid.uuid4().hex[:8]}",
+        organization_type="laboratory",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(laboratory)
+    db.flush()
+    evidence = EvidenceRecord(
+        evidence_type="lab_report",
+        subject_type="batch",
+        subject_id=published_batch["id"],
+        source_organization_id=laboratory.id,
+        verification_status="pending",
+    )
+    db.add(evidence)
+    db.commit()
+    laboratory_id, evidence_id = laboratory.id, evidence.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/batches/evidence/{evidence_id}/review",
+                headers={"X-Admin-Key": "test-admin-key-for-legacy-evidence"},
+                json={"status": "verified"},
+            )
+        assert response.status_code == 409
+        assert "اعتماد المخبر غير ساري" in response.json()["detail"]
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(EvidenceRecord).filter(EvidenceRecord.id == evidence_id).delete(
+            synchronize_session=False
+        )
+        cleanup.query(Organization).filter(Organization.id == laboratory_id).delete(
+            synchronize_session=False
+        )
+        cleanup.commit()
+        cleanup.close()
