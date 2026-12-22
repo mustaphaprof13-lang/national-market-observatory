@@ -31,6 +31,10 @@ def test_production_configuration_accepts_secure_values(monkeypatch):
     monkeypatch.setattr(settings, "smtp_from", "accounts@example")
     monkeypatch.setattr(settings, "redis_url", "redis://redis:6379/0")
     monkeypatch.setattr(settings, "cors_origins", "https://portal.example.dz")
+    monkeypatch.setattr(settings, "evidence_s3_bucket", "private-evidence")
+    monkeypatch.setattr(settings, "evidence_s3_access_key", "storage-access")
+    monkeypatch.setattr(settings, "evidence_s3_secret_key", "storage-secret")
+    monkeypatch.setattr(settings, "evidence_clamav_host", "clamav.internal")
 
     validate_production_settings()
 

@@ -1,7 +1,9 @@
 from datetime import date
+from io import BytesIO
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ from app.models.accreditation import LaboratoryAccreditation
 from app.models.batch_audit import BatchAuditLog
 from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
 from app.models.organization import Organization
+from app.core import evidence_storage
 
 router = APIRouter(prefix="/api/v1/admin/reviews", tags=["Admin review"], dependencies=[Depends(require_admin)])
 
@@ -91,8 +94,41 @@ def pending_evidence(limit: int = Query(50, ge=1, le=100), offset: int = Query(0
         "id": str(e.id), "batch_id": str(e.subject_id), "evidence_type": e.evidence_type,
         "source_organization_id": str(e.source_organization_id) if e.source_organization_id else None,
         "has_file": bool(e.file_storage_key), "file_sha256": e.file_sha256,
+        "file_content_type": e.file_content_type, "file_size_bytes": e.file_size_bytes,
         "submitted_at": e.created_at.isoformat() if e.created_at else None,
     } for e in rows], "meta": {"limit": limit, "offset": offset, "count": len(rows)}}
+
+
+@router.get("/evidence/{evidence_id}/file")
+def download_evidence_file(evidence_id: UUID, db: Session = Depends(get_db)):
+    evidence = db.scalar(select(EvidenceRecord).where(
+        EvidenceRecord.id == evidence_id,
+        EvidenceRecord.subject_type == "batch",
+    ))
+    if evidence is None or not evidence.file_storage_key:
+        raise HTTPException(404, "ملف الدليل غير موجود")
+    try:
+        content = evidence_storage.get_private_object(evidence.file_storage_key)
+    except RuntimeError:
+        raise HTTPException(503, "خدمة التخزين الخاص غير متاحة حاليًا")
+    allowed_types = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+    content_type = evidence.file_content_type if evidence.file_content_type in allowed_types else "application/octet-stream"
+    extension = {
+        "application/pdf": "pdf",
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+    }.get(content_type, "bin")
+    return StreamingResponse(
+        BytesIO(content),
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="evidence-{evidence.id}.{extension}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+            "Content-Length": str(len(content)),
+        },
+    )
 
 
 @router.patch("/evidence/{evidence_id}")

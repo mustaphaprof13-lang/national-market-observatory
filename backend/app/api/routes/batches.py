@@ -1,7 +1,8 @@
+import hashlib
 from datetime import date
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,8 +15,29 @@ from app.models.catalog import Batch, EvidenceRecord, Product, ProductVariant
 from app.models.batch_audit import BatchAuditLog
 from app.models.accreditation import LaboratoryAccreditation
 from app.models.organization import Organization
+from app.core import evidence_storage, evidence_scanner
 
 router = APIRouter(prefix="/api/v1", tags=["Traceability"])
+
+
+MAX_EVIDENCE_FILE_BYTES = 10 * 1024 * 1024
+ALLOWED_EVIDENCE_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+
+
+def validate_evidence_file(content_type: str | None, content: bytes) -> str:
+    if not content:
+        raise HTTPException(status_code=400, detail="الملف فارغ")
+    if content_type not in ALLOWED_EVIDENCE_TYPES:
+        raise HTTPException(status_code=415, detail="نوع الملف غير مسموح؛ الأنواع المقبولة PDF وJPG وPNG وWEBP")
+    signatures = {
+        "application/pdf": content.startswith(b"%PDF-"),
+        "image/jpeg": content.startswith(b"\xff\xd8\xff"),
+        "image/png": content.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/webp": len(content) >= 12 and content.startswith(b"RIFF") and content[8:12] == b"WEBP",
+    }
+    if not signatures.get(content_type, False):
+        raise HTTPException(status_code=415, detail="محتوى الملف لا يطابق نوعه المعلن")
+    return content_type
 
 
 def get_db():
@@ -204,6 +226,95 @@ def submit_organization_batch_evidence(batch_id: UUID, payload: EvidenceSubmissi
     return {"success": True, "message": "تم تسجيل الدليل وهو بانتظار التحقق الإداري",
         "data": {"id": str(evidence.id), "batch_id": str(batch.id), "evidence_type": evidence.evidence_type,
                  "verification_status": evidence.verification_status}}
+
+
+@router.post("/batches/{batch_id}/evidence/me/upload", status_code=status.HTTP_201_CREATED)
+async def upload_organization_batch_evidence(
+    batch_id: UUID,
+    evidence_type: str = Form(..., pattern=r"^(lab_report|certificate|origin_certificate|inspection_report|other)$"),
+    file: UploadFile = File(...),
+    user: OrganizationUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    organization = db.get(Organization, user.organization_id)
+    batch = db.get(Batch, batch_id)
+    if organization is None or organization.status != "approved" or batch is None:
+        raise HTTPException(status_code=404, detail="الدفعة أو المؤسسة غير موجودة")
+
+    variant = db.get(ProductVariant, batch.variant_id)
+    product = db.get(Product, variant.product_id) if variant else None
+    is_manufacturer = product is not None and product.organization_id == organization.id
+
+    if evidence_type == "lab_report":
+        if organization.organization_type != "laboratory":
+            raise HTTPException(status_code=403, detail="تقارير التحليل لا يقدمها إلا حساب مخبر")
+        active = db.scalar(select(LaboratoryAccreditation.id).where(
+            LaboratoryAccreditation.organization_id == organization.id,
+            LaboratoryAccreditation.status == "verified",
+            LaboratoryAccreditation.expiry_date >= date.today(),
+        ))
+        if active is None:
+            raise HTTPException(status_code=403, detail="المخبر لا يملك اعتمادًا ساريًا")
+        if batch.status != "registered":
+            raise HTTPException(status_code=409, detail="لا يمكن إرفاق تقرير مخبري قبل اعتماد الدفعة")
+    else:
+        if not is_manufacturer:
+            raise HTTPException(status_code=403, detail="يمكن للمؤسسة إرفاق أدلة دفعات منتجاتها فقط")
+        if batch.status not in {"pending", "registered"}:
+            raise HTTPException(status_code=409, detail="الدفعة غير متاحة لإضافة دليل")
+
+    content = await file.read(MAX_EVIDENCE_FILE_BYTES + 1)
+    if len(content) > MAX_EVIDENCE_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="الحد الأقصى لحجم الملف 10 ميغابايت")
+    content_type = validate_evidence_file(file.content_type, content)
+    try:
+        clean = evidence_scanner.scan_evidence_file(content)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="خدمة فحص الملفات غير متاحة؛ لم يتم حفظ الملف")
+    if not clean:
+        raise HTTPException(status_code=422, detail="رفض نظام فحص البرمجيات الخبيثة هذا الملف")
+    storage_key = f"evidence/{uuid4().hex}"
+    try:
+        evidence_storage.put_private_object(storage_key, content, content_type)
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="خدمة التخزين الخاص غير متاحة حاليًا")
+
+    evidence = EvidenceRecord(
+        evidence_type=evidence_type,
+        subject_type="batch",
+        subject_id=batch.id,
+        source_organization_id=organization.id,
+        file_storage_key=storage_key,
+        file_sha256=hashlib.sha256(content).hexdigest(),
+        file_content_type=content_type,
+        file_size_bytes=len(content),
+        verification_status="pending",
+    )
+    try:
+        db.add(evidence)
+        db.flush()
+        _audit(db, batch.id, "organization_evidence_file_upload", "none", "pending", actor=str(user.id))
+        db.commit()
+        db.refresh(evidence)
+    except Exception:
+        db.rollback()
+        try:
+            evidence_storage.delete_private_object(storage_key)
+        except RuntimeError:
+            pass
+        raise
+    return {
+        "success": True,
+        "message": "تم رفع الملف إلى التخزين الخاص وتسجيله؛ الدليل لا يزال بانتظار المراجعة الإدارية",
+        "data": {
+            "id": str(evidence.id),
+            "batch_id": str(batch.id),
+            "evidence_type": evidence.evidence_type,
+            "verification_status": evidence.verification_status,
+            "file_size_bytes": evidence.file_size_bytes,
+            "file_sha256": evidence.file_sha256,
+        },
+    }
 
 
 @router.post(

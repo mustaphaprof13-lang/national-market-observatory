@@ -32,6 +32,10 @@ def validate_production_settings():
         problems.append("REDIS_URL is required for shared production rate limiting")
     if not settings.cors_origins.strip():
         problems.append("CORS_ORIGINS must list the trusted frontend origins")
+    if not all([settings.evidence_s3_bucket, settings.evidence_s3_access_key, settings.evidence_s3_secret_key]):
+        problems.append("EVIDENCE_S3_BUCKET, EVIDENCE_S3_ACCESS_KEY and EVIDENCE_S3_SECRET_KEY are required")
+    if not settings.evidence_clamav_host:
+        problems.append("EVIDENCE_CLAMAV_HOST is required for malware scanning")
     if problems:
         raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
