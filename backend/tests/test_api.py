@@ -1074,3 +1074,15 @@ def test_admin_review_rejects_case_insensitive_duplicate_registered_batch_number
         )
         cleanup.commit()
         cleanup.close()
+
+
+def test_batch_verification_number_lookup_ignores_case_and_outer_whitespace(
+    published_batch,
+):
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/batches/verification",
+            params={"batch_number": f"  {published_batch['number'].swapcase()}  "},
+        )
+    assert response.status_code == 200
+    assert response.json()["data"]["batch"]["id"] == published_batch["id"]
