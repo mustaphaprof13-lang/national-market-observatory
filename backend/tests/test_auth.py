@@ -121,6 +121,17 @@ def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch)
     from app.api.routes import auth as auth_routes
 
     monkeypatch.setattr(auth_routes, "deliver_token", lambda user, token, purpose: None)
+    setup = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة سباق التسجيل {uuid.uuid4().hex[:10]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="approved",
+    )
+    setup.add(organization)
+    setup.commit()
+    organization_id = organization.id
+    setup.close()
     db = SessionLocal()
 
     def fail_flush():
@@ -139,7 +150,7 @@ def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch)
             response = client.post(
                 "/api/v1/auth/register",
                 json={
-                    "organization_id": str(uuid.uuid4()),
+                    "organization_id": str(organization_id),
                     "email": f"race-{uuid.uuid4().hex[:8]}@example.dz",
                     "password": "Correct-Horse-42!",
                 },
@@ -148,3 +159,7 @@ def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch)
         assert response.json()["detail"] == "هذا البريد الإلكتروني مسجل مسبقًا"
     finally:
         app.dependency_overrides.pop(auth_routes.get_db, None)
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
