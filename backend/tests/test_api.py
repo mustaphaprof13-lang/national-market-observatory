@@ -164,7 +164,9 @@ def test_batch_can_be_verified_by_printed_batch_number(published_batch):
     assert response.json()["data"]["record_state"] == "record_found"
 
 
-def test_batch_number_lookup_rejects_ambiguous_numbers(published_batch):
+def test_registered_batch_number_unique_constraint_rejects_duplicate(published_batch):
+    from sqlalchemy.exc import IntegrityError
+
     db = SessionLocal()
     duplicate = Batch(
         variant_id=published_batch["variant_id"],
@@ -172,22 +174,10 @@ def test_batch_number_lookup_rejects_ambiguous_numbers(published_batch):
         status="registered",
     )
     db.add(duplicate)
-    db.commit()
-    duplicate_id = duplicate.id
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
     db.close()
-
-    try:
-        with TestClient(app) as client:
-            response = client.get(
-                "/api/v1/batches/verification",
-                params={"batch_number": published_batch["number"]},
-            )
-        assert response.status_code == 409
-    finally:
-        cleanup = SessionLocal()
-        cleanup.query(Batch).filter(Batch.id == duplicate_id).delete(synchronize_session=False)
-        cleanup.commit()
-        cleanup.close()
 
 
 def test_batch_number_lookup_rejects_blank_values():
@@ -1035,3 +1025,54 @@ def test_batch_verification_hides_batches_of_unapproved_organizations(published_
         )
         cleanup.commit()
         cleanup.close()
+
+
+def test_admin_review_rejects_case_insensitive_duplicate_registered_batch_number(
+    published_batch, monkeypatch
+):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-normalized-batch")
+    db = SessionLocal()
+    variant = ProductVariant(
+        product_id=published_batch["product_id"],
+        variant_name="متغير برقم دفعة مكرر بحروف مختلفة",
+    )
+    db.add(variant)
+    db.flush()
+    pending_batch = Batch(
+        variant_id=variant.id,
+        batch_number=f"  {published_batch['number'].swapcase()}  ",
+        status="pending",
+    )
+    db.add(pending_batch)
+    db.commit()
+    batch_id, variant_id = pending_batch.id, variant.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/admin/reviews/batches/{batch_id}",
+                headers={"X-Admin-Key": "test-admin-key-normalized-batch"},
+                json={"status": "registered"},
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Batch).filter(Batch.id == batch_id).delete(synchronize_session=False)
+        cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(
+            synchronize_session=False
+        )
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_batch_verification_number_lookup_ignores_case_and_outer_whitespace(
+    published_batch,
+):
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/batches/verification",
+            params={"batch_number": f"  {published_batch['number'].swapcase()}  "},
+        )
+    assert response.status_code == 200
+    assert response.json()["data"]["batch"]["id"] == str(published_batch["id"])

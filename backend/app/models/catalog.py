@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import String, Text, Date, DateTime, ForeignKey, Numeric, Integer, func
+from sqlalchemy import String, Text, Date, DateTime, ForeignKey, Numeric, Integer, Index, func, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -53,6 +53,14 @@ class Batch(Base):
     production_date: Mapped[date | None] = mapped_column(Date)
     expiry_date: Mapped[date | None] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="registered")
+
+
+Index(
+    "uq_batches_registered_normalized_batch_number",
+    func.lower(func.btrim(Batch.batch_number)),
+    unique=True,
+    postgresql_where=text("status = 'registered'"),
+)
 
 
 class EvidenceRecord(Base):
