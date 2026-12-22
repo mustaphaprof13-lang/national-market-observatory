@@ -29,6 +29,17 @@ ADMIN_ROUTES = [
     ("POST", f"/api/v1/batches/{uuid.uuid4()}/evidence/admin/submit", {"evidence_type": "certificate"}),
     ("PATCH", f"/api/v1/batches/evidence/{uuid.uuid4()}/review", {"status": "verified"}),
     ("GET", "/api/v1/batches/admin/audit", None),
+    ("POST", "/api/v1/accreditations/admin/submit", {
+        "organization_id": str(uuid.uuid4()),
+        "accreditation_number": "AUTH-ACC",
+        "accreditation_body": "جهة اعتماد اختبارية",
+        "scope": "اختبارات مطابقة",
+        "issue_date": "2025-01-01",
+        "expiry_date": "2030-01-01",
+    }),
+    ("GET", "/api/v1/accreditations/admin/pending", None),
+    ("PATCH", f"/api/v1/accreditations/{uuid.uuid4()}/review", {"status": "verified"}),
+    ("GET", "/api/v1/accreditations/admin/audit", None),
 ]
 
 
