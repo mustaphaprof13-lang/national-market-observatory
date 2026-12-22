@@ -201,7 +201,7 @@ def review_product(
     db: Session = Depends(get_db),
 ):
     product = db.scalar(
-        select(Product).where(Product.id == product_id, Product.status == "pending")
+        select(Product).where(Product.id == product_id, Product.status == "pending").with_for_update()
     )
     if product is None:
         raise HTTPException(
