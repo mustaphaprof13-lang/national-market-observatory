@@ -30,24 +30,16 @@ def upgrade() -> None:
             f"duplicate normalized number {duplicate[0]!r} already exists"
         )
 
-    # The initial schema migration uses Base.metadata.create_all(), which
-    # already creates metadata indexes on a fresh database. Existing databases
-    # with pre-existing tables may not have received this index, so inspect
-    # PostgreSQL before creating it.
-    inspector = sa.inspect(connection)
-    existing_indexes = {item["name"] for item in inspector.get_indexes("batches")}
-    if INDEX_NAME not in existing_indexes:
-        op.create_index(
-            INDEX_NAME,
-            "batches",
-            [sa.text("lower(btrim(batch_number))")],
-            unique=True,
-            postgresql_where=sa.text("status = 'registered'"),
-        )
+    # The initial migration may have created this metadata index already.
+    # IF NOT EXISTS makes the migration safe for both fresh and upgraded schemas.
+    op.execute(sa.text("""
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_batches_registered_normalized_batch_number
+        ON batches (lower(btrim(batch_number)))
+        WHERE status = 'registered'
+    """))
 
 
 def downgrade() -> None:
-    inspector = sa.inspect(op.get_bind())
-    existing_indexes = {item["name"] for item in inspector.get_indexes("batches")}
-    if INDEX_NAME in existing_indexes:
-        op.drop_index(INDEX_NAME, table_name="batches")
+    op.execute(sa.text(
+        "DROP INDEX IF EXISTS uq_batches_registered_normalized_batch_number"
+    ))
