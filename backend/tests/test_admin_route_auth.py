@@ -22,6 +22,13 @@ ADMIN_ROUTES = [
     ("GET", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}/file", None),
     ("PATCH", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}", {"status": "verified"}),
     ("GET", "/api/v1/admin/reviews/audit", None),
+    # Legacy batch administration endpoints are still mounted under /batches.
+    ("POST", "/api/v1/batches/admin/submit", {"variant_id": str(uuid.uuid4()), "batch_number": "AUTH-CHECK"}),
+    ("GET", "/api/v1/batches/admin/pending", None),
+    ("PATCH", f"/api/v1/batches/{uuid.uuid4()}/review", {"status": "registered"}),
+    ("POST", f"/api/v1/batches/{uuid.uuid4()}/evidence/admin/submit", {"evidence_type": "certificate"}),
+    ("PATCH", f"/api/v1/batches/evidence/{uuid.uuid4()}/review", {"status": "verified"}),
+    ("GET", "/api/v1/batches/admin/audit", None),
 ]
 
 
