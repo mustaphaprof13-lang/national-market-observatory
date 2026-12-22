@@ -63,6 +63,7 @@ jobs:
               'data-review-kind="evidence"',
               'id="variantForm"',
               'id="orgBatchForm"',
+              'b.dataset.type==="product"?(s==="approved"?"published":"rejected"):s',
           ]
           missing = [item for item in required if item not in html]
           if missing:
