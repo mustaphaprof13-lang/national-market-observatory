@@ -14,6 +14,11 @@ ADMIN_ROUTES = [
     ("GET", "/api/v1/auth/admin/pending", None),
     ("PATCH", f"/api/v1/auth/admin/{uuid.uuid4()}/review", {"status": "approved"}),
     ("GET", "/api/v1/products/admin/pending", None),
+    ("POST", "/api/v1/products/admin/submit", {
+        "organization_id": str(uuid.uuid4()),
+        "category_id": str(uuid.uuid4()),
+        "product_name": "منتج اختبار حماية الإدارة",
+    }),
     ("GET", "/api/v1/products/admin/audit", None),
     ("PATCH", f"/api/v1/products/{uuid.uuid4()}/review", {"status": "published"}),
     ("GET", "/api/v1/admin/reviews/batches/pending", None),
@@ -22,6 +27,24 @@ ADMIN_ROUTES = [
     ("GET", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}/file", None),
     ("PATCH", f"/api/v1/admin/reviews/evidence/{uuid.uuid4()}", {"status": "verified"}),
     ("GET", "/api/v1/admin/reviews/audit", None),
+    # Legacy batch administration endpoints are still mounted under /batches.
+    ("POST", "/api/v1/batches/admin/submit", {"variant_id": str(uuid.uuid4()), "batch_number": "AUTH-CHECK"}),
+    ("GET", "/api/v1/batches/admin/pending", None),
+    ("PATCH", f"/api/v1/batches/{uuid.uuid4()}/review", {"status": "registered"}),
+    ("POST", f"/api/v1/batches/{uuid.uuid4()}/evidence/admin/submit", {"evidence_type": "certificate"}),
+    ("PATCH", f"/api/v1/batches/evidence/{uuid.uuid4()}/review", {"status": "verified"}),
+    ("GET", "/api/v1/batches/admin/audit", None),
+    ("POST", "/api/v1/accreditations/admin/submit", {
+        "organization_id": str(uuid.uuid4()),
+        "accreditation_number": "AUTH-ACC",
+        "accreditation_body": "جهة اعتماد اختبارية",
+        "scope": "اختبارات مطابقة",
+        "issue_date": "2025-01-01",
+        "expiry_date": "2030-01-01",
+    }),
+    ("GET", "/api/v1/accreditations/admin/pending", None),
+    ("PATCH", f"/api/v1/accreditations/{uuid.uuid4()}/review", {"status": "verified"}),
+    ("GET", "/api/v1/accreditations/admin/audit", None),
 ]
 
 
