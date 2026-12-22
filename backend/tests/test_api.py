@@ -868,3 +868,45 @@ def test_accreditation_submission_rejects_non_laboratory_organization(monkeypatc
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()
         cleanup.commit()
         cleanup.close()
+
+
+def test_admin_batch_review_rejects_duplicate_number_across_variants_of_same_product(
+    published_batch, monkeypatch
+):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-for-batch-review")
+    db = SessionLocal()
+    variant = ProductVariant(
+        product_id=published_batch["product_id"],
+        variant_name="عبوة ثانية للاختبار",
+    )
+    db.add(variant)
+    db.flush()
+    pending_batch = Batch(
+        variant_id=variant.id,
+        batch_number=published_batch["number"],
+        status="pending",
+    )
+    db.add(pending_batch)
+    db.commit()
+    variant_id = variant.id
+    pending_batch_id = pending_batch.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/admin/reviews/batches/{pending_batch_id}",
+                headers={"X-Admin-Key": "test-admin-key-for-batch-review"},
+                json={"status": "registered"},
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Batch).filter(Batch.id == pending_batch_id).delete(
+            synchronize_session=False
+        )
+        cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(
+            synchronize_session=False
+        )
+        cleanup.commit()
+        cleanup.close()

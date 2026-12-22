@@ -74,7 +74,7 @@ def decide_batch(batch_id: UUID, payload: BatchDecision, db: Session = Depends(g
         duplicate = db.scalar(select(Batch.id).join(ProductVariant, Batch.variant_id == ProductVariant.id)
             .join(Product, ProductVariant.product_id == Product.id)
             .where(Batch.batch_number == batch.batch_number, Batch.status == "registered",
-                   Product.id != product.id))
+                   Batch.id != batch.id))
         if duplicate:
             raise HTTPException(409, "رقم الدفعة مستخدم بالفعل في سجل منشور؛ لا يمكن اعتماد سجل ملتبس")
     previous = batch.status
