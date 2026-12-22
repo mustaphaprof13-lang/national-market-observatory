@@ -17,6 +17,9 @@ if [[ "${CONFIRM_DATABASE_RESTORE:-}" != "YES" ]]; then
   exit 2
 fi
 
+echo "Validating PostgreSQL backup archive..."
+docker compose exec -T db pg_restore --list < "$backup_file" >/dev/null
+
 echo "Stopping the API to prevent writes during restore..."
 docker compose stop api
 
