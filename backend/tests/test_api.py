@@ -1029,6 +1029,7 @@ def test_batch_verification_hides_batches_of_unapproved_organizations(published_
         product = cleanup.get(Product, published_batch["product_id"])
         if product is not None:
             product.organization_id = None
+            cleanup.flush()
         cleanup.query(Organization).filter(Organization.id == organization_id).delete(
             synchronize_session=False
         )
