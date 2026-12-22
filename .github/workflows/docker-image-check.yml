@@ -7,6 +7,8 @@ on:
       - "backend/**"
       - "fly.toml"
       - "docker-compose.yml"
+      - "scripts/**"
+      - ".gitignore"
       - ".dockerignore"
       - ".github/workflows/docker-image-check.yml"
   pull_request:
@@ -36,6 +38,10 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" > source.tar.gz
           mkdir source
           tar -xzf source.tar.gz --strip-components=1 -C source
+
+      - name: Validate backup and restore script syntax
+        working-directory: source
+        run: bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
 
       - name: Validate Docker Compose configuration
         working-directory: source
