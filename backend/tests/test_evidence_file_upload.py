@@ -17,6 +17,7 @@ def test_private_evidence_upload_and_admin_only_download(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "private-evidence-test-secret-key-long-enough")
     monkeypatch.setattr(settings, "admin_api_key", "private-evidence-admin-test-key")
     stored = {}
+    monkeypatch.setattr("app.api.routes.batches.evidence_scanner.scan_evidence_file", lambda body: True)
     monkeypatch.setattr(
         "app.api.routes.batches.evidence_storage.put_private_object",
         lambda key, body, content_type: stored.update({key: (body, content_type)}),
