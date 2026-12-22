@@ -10,6 +10,8 @@ from app.models.organization_user import OrganizationUser
 
 
 def test_organization_account_requires_admin_approval_and_uses_bearer_token(monkeypatch):
+    from app.api.routes import auth as auth_routes
+    monkeypatch.setattr(auth_routes, 'deliver_token', lambda user, token, purpose: None)
     monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
     monkeypatch.setattr(settings, "secret_key", "test-secret-key-with-enough-entropy-for-auth-tests")
     db = SessionLocal()
@@ -58,6 +60,11 @@ def test_organization_account_requires_admin_approval_and_uses_bearer_token(monk
                 json={"status": "approved"},
             )
             assert approved.status_code == 200
+            db = SessionLocal()
+            verified_user = db.get(OrganizationUser, user_id)
+            verified_user.email_verified = True
+            db.commit()
+            db.close()
             login = client.post(
                 "/api/v1/auth/login",
                 json={"email": registration.json()["data"]["email"], "password": "Correct-Horse-42!"},
