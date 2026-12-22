@@ -118,6 +118,8 @@ def confirm_password_reset(payload: PasswordResetRequest, db: Session = Depends(
     if user is None:
         raise HTTPException(status_code=400, detail="الحساب غير موجود")
     user.password_hash = password_hasher.hash(payload.new_password)
+    # Invalidate every previously issued bearer token immediately after a password reset.
+    user.token_version += 1
     db.execute(update(AuthActionToken).where(
         AuthActionToken.user_id == user.id,
         AuthActionToken.used_at.is_(None),
