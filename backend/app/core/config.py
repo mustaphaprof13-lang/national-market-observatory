@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     secret_key: str
     admin_api_key: str | None = None
     auth_rate_limit: int = 10
+    redis_url: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None
