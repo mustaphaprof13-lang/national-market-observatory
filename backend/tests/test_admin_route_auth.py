@@ -14,6 +14,11 @@ ADMIN_ROUTES = [
     ("GET", "/api/v1/auth/admin/pending", None),
     ("PATCH", f"/api/v1/auth/admin/{uuid.uuid4()}/review", {"status": "approved"}),
     ("GET", "/api/v1/products/admin/pending", None),
+    ("POST", "/api/v1/products/admin/submit", {
+        "organization_id": str(uuid.uuid4()),
+        "category_id": str(uuid.uuid4()),
+        "product_name": "منتج اختبار حماية الإدارة",
+    }),
     ("GET", "/api/v1/products/admin/audit", None),
     ("PATCH", f"/api/v1/products/{uuid.uuid4()}/review", {"status": "published"}),
     ("GET", "/api/v1/admin/reviews/batches/pending", None),
