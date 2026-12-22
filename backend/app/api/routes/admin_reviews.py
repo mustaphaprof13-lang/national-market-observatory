@@ -60,7 +60,8 @@ def pending_batches(limit: int = Query(50, ge=1, le=100), offset: int = Query(0,
 
 @router.patch("/batches/{batch_id}")
 def decide_batch(batch_id: UUID, payload: BatchDecision, db: Session = Depends(get_db)):
-    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending"))
+    # Lock the pending batch so concurrent reviewers cannot both decide it.
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending").with_for_update())
     if batch is None:
         raise HTTPException(404, "الدفعة غير موجودة أو سبق البت فيها")
     variant = db.get(ProductVariant, batch.variant_id)
@@ -138,8 +139,9 @@ def download_evidence_file(evidence_id: UUID, db: Session = Depends(get_db)):
 
 @router.patch("/evidence/{evidence_id}")
 def decide_evidence(evidence_id: UUID, payload: EvidenceDecision, db: Session = Depends(get_db)):
+    # Serialize decisions for this evidence record and recheck pending state.
     evidence = db.scalar(select(EvidenceRecord).where(EvidenceRecord.id == evidence_id,
-        EvidenceRecord.subject_type == "batch", EvidenceRecord.verification_status == "pending"))
+        EvidenceRecord.subject_type == "batch", EvidenceRecord.verification_status == "pending").with_for_update())
     if evidence is None:
         raise HTTPException(404, "الدليل غير موجود أو سبق البت فيه")
     batch = db.get(Batch, evidence.subject_id)
