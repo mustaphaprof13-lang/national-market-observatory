@@ -23,10 +23,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref_name }}
+      # This repository uses GitHub's SHA-256 object format, which the
+      # checkout action's Git client cannot currently fetch. Download the
+      # source archive through the GitHub API instead of using git clone.
+      - name: Download source archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/tarball/${SOURCE_REF}" > source.tar.gz
+          mkdir source
+          tar -xzf source.tar.gz --strip-components=1 -C source
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -34,7 +41,7 @@ jobs:
       - name: Build API image (no push)
         uses: docker/build-push-action@v6
         with:
-          context: .
-          file: ./backend/Dockerfile
+          context: ./source
+          file: ./source/backend/Dockerfile
           push: false
           tags: national-market-observatory-api:ci
