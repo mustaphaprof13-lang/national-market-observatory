@@ -1,21 +1,35 @@
+import hashlib
 import threading
 import time
 from collections import defaultdict, deque
 
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 
-class AuthRateLimitMiddleware(BaseHTTPMiddleware):
-    """Process-local fixed-window limiter for authentication entry points."""
+REDIS_INCREMENT_SCRIPT = """
+local current = redis.call('INCR', KEYS[1])
+if current == 1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('TTL', KEYS[1])
+return {current, ttl}
+"""
 
-    def __init__(self, app, limit: int = 10, window_seconds: int = 60):
+
+class AuthRateLimitMiddleware(BaseHTTPMiddleware):
+    """Shared Redis limiter when configured; process-local fallback for development."""
+
+    def __init__(self, app, limit: int = 10, window_seconds: int = 60, redis_url: str | None = None):
         super().__init__(app)
         self.limit = limit
         self.window_seconds = window_seconds
         self._attempts = defaultdict(deque)
         self._lock = threading.Lock()
+        self._redis = Redis.from_url(redis_url, decode_responses=True) if redis_url else None
 
     async def dispatch(self, request: Request, call_next):
         if request.method != "POST" or request.url.path not in {
@@ -26,6 +40,24 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
 
         # Do not trust X-Forwarded-For unless a trusted proxy is explicitly configured.
         client_ip = request.client.host if request.client else "unknown"
+        if self._redis is not None:
+            identity = hashlib.sha256(f"{client_ip}:{request.url.path}".encode("utf-8")).hexdigest()
+            try:
+                count, ttl = await self._redis.eval(
+                    REDIS_INCREMENT_SCRIPT, 1, f"nmo:auth-rate:{identity}", self.window_seconds
+                )
+            except RedisError:
+                # Fail closed: authentication must not silently become unprotected.
+                return JSONResponse(
+                    status_code=503,
+                    content={"success": False, "detail": "خدمة المصادقة غير متاحة مؤقتًا؛ حاول لاحقًا"},
+                    headers={"Retry-After": "5"},
+                )
+            if int(count) > self.limit:
+                return self._rate_limited(max(1, int(ttl)))
+            return await call_next(request)
+
+        # Development/test fallback only. Production requires a shared Redis backend.
         key = (client_ip, request.url.path)
         now = time.monotonic()
         with self._lock:
@@ -35,14 +67,15 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
                 attempts.popleft()
             if len(attempts) >= self.limit:
                 retry_after = max(1, int(self.window_seconds - (now - attempts[0])))
-                return JSONResponse(
-                    status_code=429,
-                    content={
-                        "success": False,
-                        "detail": "تم تجاوز عدد محاولات المصادقة المسموح؛ حاول لاحقًا",
-                    },
-                    headers={"Retry-After": str(retry_after)},
-                )
+                return self._rate_limited(retry_after)
             attempts.append(now)
 
         return await call_next(request)
+
+    @staticmethod
+    def _rate_limited(retry_after: int) -> JSONResponse:
+        return JSONResponse(
+            status_code=429,
+            content={"success": False, "detail": "تم تجاوز عدد محاولات المصادقة المسموح؛ حاول لاحقًا"},
+            headers={"Retry-After": str(retry_after)},
+        )
