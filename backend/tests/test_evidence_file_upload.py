@@ -65,7 +65,7 @@ def test_private_evidence_upload_and_admin_only_download(monkeypatch):
     )
     db.add(user)
     db.commit()
-    organization_id, product_id = organization.id, product.id
+    organization_id, product_id, category_id = organization.id, product.id, category.id
     variant_id, batch_id, user_id = variant.id, batch.id, user.id
     token = create_access_token(user)
     db.close()
@@ -125,6 +125,6 @@ def test_private_evidence_upload_and_admin_only_download(monkeypatch):
         cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(synchronize_session=False)
         cleanup.query(Product).filter(Product.id == product_id).delete(synchronize_session=False)
         cleanup.query(Organization).filter(Organization.id == organization_id).delete(synchronize_session=False)
-        cleanup.query(Category).filter(Category.id == category.id).delete(synchronize_session=False)
+        cleanup.query(Category).filter(Category.id == category_id).delete(synchronize_session=False)
         cleanup.commit()
         cleanup.close()
