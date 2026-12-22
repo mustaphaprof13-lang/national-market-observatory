@@ -404,6 +404,31 @@ def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get
     batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending"))
     if batch is None:
         raise HTTPException(status_code=404, detail="طلب الدفعة غير موجود أو سبق البت فيه")
+
+    if payload.status == "registered":
+        variant = db.get(ProductVariant, batch.variant_id)
+        product = db.get(Product, variant.product_id) if variant else None
+        if product is None or product.status != "published":
+            raise HTTPException(status_code=409, detail="لا يمكن اعتماد دفعة لمنتج غير منشور")
+        if product.organization_id:
+            organization = db.get(Organization, product.organization_id)
+            if organization is None or organization.status != "approved":
+                raise HTTPException(status_code=409, detail="المؤسسة المرتبطة بالمنتج غير معتمدة")
+        duplicate = db.scalar(
+            select(Batch.id)
+            .where(
+                Batch.batch_number == batch.batch_number,
+                Batch.status == "registered",
+                Batch.id != batch.id,
+            )
+            .limit(1)
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=409,
+                detail="رقم الدفعة مستخدم بالفعل في سجل منشور؛ لا يمكن اعتماد سجل ملتبس",
+            )
+
     previous = batch.status
     batch.status = payload.status
     _audit(db, batch.id, "batch_review", previous, payload.status)
@@ -413,7 +438,6 @@ def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get
         "message": "تم تحديث حالة الدفعة",
         "data": {"id": str(batch.id), "batch_number": batch.batch_number, "status": batch.status},
     }
-
 
 @router.post(
     "/batches/{batch_id}/evidence/admin/submit",
