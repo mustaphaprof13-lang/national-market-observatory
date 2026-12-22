@@ -233,11 +233,15 @@ def review_account(
     payload: AccountReview,
     db: Session = Depends(get_db),
 ):
+    # Serialize concurrent admin decisions for the same account. The waiting
+    # reviewer rechecks pending status after the first transaction commits.
     user = db.scalar(
-        select(OrganizationUser).where(
+        select(OrganizationUser)
+        .where(
             OrganizationUser.id == user_id,
             OrganizationUser.status == "pending",
         )
+        .with_for_update()
     )
     if user is None:
         raise HTTPException(status_code=404, detail="طلب الحساب غير موجود أو سبق البت فيه")
