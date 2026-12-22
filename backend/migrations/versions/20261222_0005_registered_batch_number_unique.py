@@ -21,6 +21,7 @@ def _normalize_pg_expression(value: str | None) -> str:
     return (
         value.lower()
         .replace('"', "")
+        .replace("'", "")
         .replace("::text", "")
         .replace("(", "")
         .replace(")", "")
@@ -88,7 +89,7 @@ def upgrade() -> None:
 
     # The initial schema migration uses current metadata and may already have
     # created this index. Validate that it is the exact intended constraint;
-    # never let IF NOT EXISTS silently accept a same-named but weaker index.
+    # never let a same-named but weaker index be accepted silently.
     existing = _existing_index(connection)
     _validate_existing_index(existing)
     if existing is None:
