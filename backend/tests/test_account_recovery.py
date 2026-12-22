@@ -201,3 +201,39 @@ def test_account_action_emails_link_to_frontend_routes(monkeypatch):
 
     assert "https://portal.example.dz/verify-email?token=verify-token" in delivered[0]
     assert "https://portal.example.dz/reset-password?token=reset-token" in delivered[1]
+
+
+def test_password_reset_revokes_existing_bearer_tokens_immediately():
+    from app.api.routes.auth import create_access_token
+
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    user = db.get(OrganizationUser, user_id)
+    user.status = "approved"
+    user.email_verified = True
+    old_access_token = create_access_token(user)
+    raw_reset_token = issue_token(db, user, "password_reset", timedelta(minutes=30))
+    db.commit()
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            headers = {"Authorization": f"Bearer {old_access_token}"}
+            assert client.get("/api/v1/auth/me", headers=headers).status_code == 200
+
+            reset = client.post(
+                "/api/v1/auth/password-reset/confirm",
+                json={"token": raw_reset_token, "new_password": "New-Password-After-Reset-99!"},
+            )
+            assert reset.status_code == 200
+            assert client.get("/api/v1/auth/me", headers=headers).status_code == 401
+
+            login = client.post(
+                "/api/v1/auth/login",
+                json={"email": email, "password": "New-Password-After-Reset-99!"},
+            )
+            assert login.status_code == 200
+            new_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            assert client.get("/api/v1/auth/me", headers=new_headers).status_code == 200
+    finally:
+        cleanup_account(organization_id, user_id)
