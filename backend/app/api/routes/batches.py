@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
@@ -159,7 +159,12 @@ def _published_batch_statement():
         select(Batch, ProductVariant, Product)
         .join(ProductVariant, Batch.variant_id == ProductVariant.id)
         .join(Product, ProductVariant.product_id == Product.id)
-        .where(Product.status == "published", Batch.status == "registered")
+        .outerjoin(Organization, Product.organization_id == Organization.id)
+        .where(
+            Product.status == "published",
+            Batch.status == "registered",
+            or_(Product.organization_id.is_(None), Organization.status == "approved"),
+        )
     )
 
 
