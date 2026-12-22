@@ -27,6 +27,8 @@ def validate_production_settings():
         problems.append("ACCOUNT_ACTION_BASE_URL must use HTTPS")
     if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from]):
         problems.append("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM are required")
+    if not settings.redis_url:
+        problems.append("REDIS_URL is required for shared production rate limiting")
     if problems:
         raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
@@ -40,7 +42,7 @@ app = FastAPI(
     redoc_url=None if production else "/redoc",
     openapi_url=None if production else "/openapi.json",
 )
-app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60)
+app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60, redis_url=settings.redis_url)
 
 
 @app.on_event("startup")
