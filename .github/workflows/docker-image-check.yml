@@ -1,0 +1,38 @@
+name: Docker image check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "fly.toml"
+      - ".dockerignore"
+      - ".github/workflows/docker-image-check.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "fly.toml"
+      - ".dockerignore"
+      - ".github/workflows/docker-image-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: false
+          tags: national-market-observatory-api:ci
