@@ -48,7 +48,7 @@ def issue_token(db: Session, user: OrganizationUser, purpose: str, lifetime: tim
 
 def deliver_token(user: OrganizationUser, raw: str, purpose: str) -> None:
     path = "verify-email" if purpose == "email_verification" else "reset-password"
-    url = f"{settings.account_action_base_url.rstrip('/')}/api/v1/auth/{path}?token={raw}"
+    url = f"{settings.account_action_base_url.rstrip('/')}/{path}?token={raw}"
     if purpose == "email_verification":
         subject = "تأكيد البريد الإلكتروني — مرصد السوق الوطني"
         body = f"لتأكيد بريدك الإلكتروني، افتح الرابط التالي خلال 24 ساعة:\n{url}\n\nإذا لم تطلب إنشاء الحساب فتجاهل الرسالة."
