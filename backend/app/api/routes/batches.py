@@ -4,7 +4,8 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status, UploadFile, File, Form
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
@@ -422,7 +423,7 @@ def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get
         duplicate = db.scalar(
             select(Batch.id)
             .where(
-                Batch.batch_number == batch.batch_number,
+                func.lower(func.trim(Batch.batch_number)) == batch.batch_number.strip().lower(),
                 Batch.status == "registered",
                 Batch.id != batch.id,
             )
@@ -437,7 +438,14 @@ def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get
     previous = batch.status
     batch.status = payload.status
     _audit(db, batch.id, "batch_review", previous, payload.status)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="رقم الدفعة مسجل مسبقًا؛ يجب أن يكون فريدًا بين الدفعات المعتمدة",
+        )
     return {
         "success": True,
         "message": "تم تحديث حالة الدفعة",
