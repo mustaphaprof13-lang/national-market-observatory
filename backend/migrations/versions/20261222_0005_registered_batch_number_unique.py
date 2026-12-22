@@ -11,6 +11,8 @@ down_revision = "20261222_0004"
 branch_labels = None
 depends_on = None
 
+INDEX_NAME = "uq_batches_registered_normalized_batch_number"
+
 
 def upgrade() -> None:
     connection = op.get_bind()
@@ -27,17 +29,25 @@ def upgrade() -> None:
             "Cannot enforce unique registered batch numbers: "
             f"duplicate normalized number {duplicate[0]!r} already exists"
         )
-    op.create_index(
-        "uq_batches_registered_normalized_batch_number",
-        "batches",
-        [sa.text("lower(btrim(batch_number))")],
-        unique=True,
-        postgresql_where=sa.text("status = 'registered'"),
-    )
+
+    # The initial schema migration uses Base.metadata.create_all(), which
+    # already creates metadata indexes on a fresh database. Existing databases
+    # with pre-existing tables may not have received this index, so inspect
+    # PostgreSQL before creating it.
+    inspector = sa.inspect(connection)
+    existing_indexes = {item["name"] for item in inspector.get_indexes("batches")}
+    if INDEX_NAME not in existing_indexes:
+        op.create_index(
+            INDEX_NAME,
+            "batches",
+            [sa.text("lower(btrim(batch_number))")],
+            unique=True,
+            postgresql_where=sa.text("status = 'registered'"),
+        )
 
 
 def downgrade() -> None:
-    op.drop_index(
-        "uq_batches_registered_normalized_batch_number",
-        table_name="batches",
-    )
+    inspector = sa.inspect(op.get_bind())
+    existing_indexes = {item["name"] for item in inspector.get_indexes("batches")}
+    if INDEX_NAME in existing_indexes:
+        op.drop_index(INDEX_NAME, table_name="batches")
