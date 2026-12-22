@@ -910,3 +910,42 @@ def test_admin_batch_review_rejects_duplicate_number_across_variants_of_same_pro
         )
         cleanup.commit()
         cleanup.close()
+
+
+def test_legacy_admin_batch_review_rejects_duplicate_number_across_variants(
+    published_batch, monkeypatch
+):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-for-legacy-review")
+    db = SessionLocal()
+    variant = ProductVariant(
+        product_id=published_batch["product_id"],
+        variant_name="عبوة ثالثة للاختبار",
+    )
+    db.add(variant)
+    db.flush()
+    pending_batch = Batch(
+        variant_id=variant.id,
+        batch_number=published_batch["number"],
+        status="pending",
+    )
+    db.add(pending_batch)
+    db.commit()
+    variant_id, batch_id = variant.id, pending_batch.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/batches/{batch_id}/review",
+                headers={"X-Admin-Key": "test-admin-key-for-legacy-review"},
+                json={"status": "registered"},
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Batch).filter(Batch.id == batch_id).delete(synchronize_session=False)
+        cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(
+            synchronize_session=False
+        )
+        cleanup.commit()
+        cleanup.close()
