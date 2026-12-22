@@ -602,12 +602,12 @@ def verify_batch_by_number(
     batch_number: str = Query(min_length=1, max_length=150),
     db: Session = Depends(get_db),
 ):
-    normalized_number = batch_number.strip()
+    normalized_number = batch_number.strip().lower()
     if not normalized_number:
         raise HTTPException(status_code=422, detail="رقم الدفعة مطلوب")
     records = db.execute(
         _published_batch_statement()
-        .where(Batch.batch_number == normalized_number)
+        .where(func.lower(func.trim(Batch.batch_number)) == normalized_number)
         .limit(2)
     ).all()
     if not records:
