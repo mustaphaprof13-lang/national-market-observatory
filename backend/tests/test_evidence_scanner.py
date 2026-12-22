@@ -25,16 +25,16 @@ class FakeClamAVConnection:
 
 
 def test_clamav_scanner_accepts_clean_response(monkeypatch):
-    fake = FakeClamAVConnection(b"stream: OK\\0")
+    fake = FakeClamAVConnection(b"stream: OK\0")
     monkeypatch.setattr(settings, "evidence_clamav_host", "clamav.internal")
     monkeypatch.setattr("app.core.evidence_scanner.socket.create_connection", lambda *args, **kwargs: fake)
 
     assert scan_evidence_file(b"%PDF-1.7") is True
-    assert b"zINSTREAM\\0" in fake.sent
+    assert b"zINSTREAM\0" in fake.sent
 
 
 def test_clamav_scanner_rejects_infected_response(monkeypatch):
-    fake = FakeClamAVConnection(b"stream: Eicar-Test-Signature FOUND\\0")
+    fake = FakeClamAVConnection(b"stream: Eicar-Test-Signature FOUND\0")
     monkeypatch.setattr(settings, "evidence_clamav_host", "clamav.internal")
     monkeypatch.setattr("app.core.evidence_scanner.socket.create_connection", lambda *args, **kwargs: fake)
 
