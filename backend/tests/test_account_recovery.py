@@ -4,7 +4,7 @@ from datetime import timedelta
 from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
 
-from app.api.routes.account_recovery import issue_token
+from app.api.routes.account_recovery import deliver_token, issue_token
 from app.db.session import SessionLocal
 from app.main import app
 from app.models.auth_token import AuthActionToken
@@ -179,3 +179,25 @@ def test_login_requires_verified_email_and_approved_organization():
             assert allowed.json()["access_token"]
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_account_action_emails_link_to_frontend_routes(monkeypatch):
+    from types import SimpleNamespace
+    from app.core.config import settings
+    from app.api.routes import account_recovery
+
+    delivered = []
+    monkeypatch.setattr(settings, "account_action_base_url", "https://portal.example.dz")
+    monkeypatch.setattr(
+        account_recovery,
+        "send_account_email",
+        lambda recipient, subject, body: delivered.append(body),
+    )
+    user = SimpleNamespace(email="portal@example.dz")
+
+    deliver_token(user, "verify-token", "email_verification")
+    deliver_token(user, "reset-token", "password_reset")
+
+    assert "https://portal.example.dz/verify-email?token=verify-token" in delivered[0]
+    assert "https://portal.example.dz/reset-password?token=reset-token" in delivered[1]
