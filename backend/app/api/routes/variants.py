@@ -2,7 +2,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.routes.auth import get_current_user
@@ -55,7 +56,8 @@ def ensure_sku_available(sku: str | None, organization_id: UUID, db: Session,
     if not sku:
         return
     statement = select(ProductVariant).join(Product, Product.id == ProductVariant.product_id).where(
-        Product.organization_id == organization_id, ProductVariant.sku == sku)
+        Product.organization_id == organization_id,
+        func.lower(func.btrim(ProductVariant.sku)) == func.lower(func.btrim(sku)))
     if except_variant_id:
         statement = statement.where(ProductVariant.id != except_variant_id)
     if db.scalar(statement):
@@ -77,11 +79,16 @@ def create_variant(product_id: UUID, payload: VariantInput,
                    user: OrganizationUser = Depends(get_current_user), db: Session = Depends(get_db)):
     product = owned_product(product_id, user.organization_id, db)
     ensure_sku_available(payload.sku, user.organization_id, db)
-    variant = ProductVariant(product_id=product.id, variant_name=payload.variant_name,
+    variant = ProductVariant(product_id=product.id, organization_id=product.organization_id,
+        variant_name=payload.variant_name,
         sku=payload.sku or None, net_quantity=payload.net_quantity,
         unit_code=payload.unit_code or None, attributes=payload.attributes)
     db.add(variant)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز SKU مستخدم مسبقًا ضمن مؤسستك") from exc
     db.refresh(variant)
     return {"success": True, "message": "تم تسجيل نسخة المنتج", "data": variant_data(variant)}
 
@@ -95,11 +102,16 @@ def update_variant(product_id: UUID, variant_id: UUID, payload: VariantInput,
     if variant is None:
         raise HTTPException(status_code=404, detail="نسخة المنتج غير موجودة ضمن هذا المنتج")
     ensure_sku_available(payload.sku, user.organization_id, db, variant.id)
+    variant.organization_id = product.organization_id
     variant.variant_name = payload.variant_name
     variant.sku = payload.sku or None
     variant.net_quantity = payload.net_quantity
     variant.unit_code = payload.unit_code or None
     variant.attributes = payload.attributes
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="رمز SKU مستخدم مسبقًا ضمن مؤسستك") from exc
     db.refresh(variant)
     return {"success": True, "message": "تم تحديث نسخة المنتج", "data": variant_data(variant)}
