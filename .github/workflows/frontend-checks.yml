@@ -64,6 +64,8 @@ jobs:
               'id="variantForm"',
               'id="orgBatchForm"',
               'b.dataset.type==="product"?(s==="approved"?"published":"rejected"):s',
+              'if(!window.confirm("هل تريد تأكيد "',
+              'actionLabels={approved:"اعتماد",published:"نشر",rejected:"رفض",registered:"اعتماد الدفعة",verified:"توثيق الدليل"}',
           ]
           missing = [item for item in required if item not in html]
           if missing:
