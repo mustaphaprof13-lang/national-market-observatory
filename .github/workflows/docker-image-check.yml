@@ -6,6 +6,7 @@ on:
     paths:
       - "backend/**"
       - "fly.toml"
+      - "docker-compose.yml"
       - ".dockerignore"
       - ".github/workflows/docker-image-check.yml"
   pull_request:
