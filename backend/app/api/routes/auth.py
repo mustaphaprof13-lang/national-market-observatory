@@ -141,8 +141,15 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
         status="pending",
     )
     db.add(user)
+    db.flush()
+    verification_token = issue_token(db, user, "email_verification", timedelta(hours=24))
     db.commit()
     db.refresh(user)
+    try:
+        deliver_token(user, verification_token, "email_verification")
+    except RuntimeError:
+        # The account remains pending; the public resend endpoint can retry delivery.
+        raise HTTPException(status_code=503, detail="تعذر إرسال رسالة التأكيد؛ أعد المحاولة عبر طلب إعادة الإرسال")
     return {
         "success": True,
         "message": "تم استلام طلب الحساب وإرسال رابط تأكيد البريد؛ لن يُفعّل قبل تأكيد البريد واعتماد الإدارة",
@@ -157,8 +164,13 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     password_valid = password_hasher.verify(payload.password, stored_hash)
     if user is None or not password_valid:
         raise HTTPException(status_code=401, detail="بيانات الدخول غير صحيحة")
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="يرجى تأكيد البريد الإلكتروني قبل تسجيل الدخول")
     if user.status != "approved":
         raise HTTPException(status_code=403, detail="الحساب لم يُعتمد بعد أو تم تعطيله")
+    organization = db.get(Organization, user.organization_id)
+    if organization is None or organization.status != "approved":
+        raise HTTPException(status_code=403, detail="المؤسسة المرتبطة بالحساب ليست معتمدة")
     return {
         "success": True,
         "token_type": "bearer",
