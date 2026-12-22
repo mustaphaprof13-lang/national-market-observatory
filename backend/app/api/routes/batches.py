@@ -513,6 +513,22 @@ def review_batch_evidence(
     batch = db.get(Batch, evidence.subject_id)
     if batch is None or batch.status != "registered":
         raise HTTPException(status_code=409, detail="يجب اعتماد الدفعة قبل مراجعة أدلتها")
+    if payload.status == "verified":
+        source = db.get(Organization, evidence.source_organization_id) if evidence.source_organization_id else None
+        if evidence.source_organization_id and (source is None or source.status != "approved"):
+            raise HTTPException(status_code=409, detail="جهة إصدار الدليل غير معتمدة")
+        if evidence.evidence_type == "lab_report":
+            if source is None or source.organization_type != "laboratory":
+                raise HTTPException(status_code=409, detail="تقرير التحليل يجب أن يصدر عن مخبر معتمد")
+            accreditation = db.scalar(
+                select(LaboratoryAccreditation.id).where(
+                    LaboratoryAccreditation.organization_id == source.id,
+                    LaboratoryAccreditation.status == "verified",
+                    LaboratoryAccreditation.expiry_date >= date.today(),
+                )
+            )
+            if accreditation is None:
+                raise HTTPException(status_code=409, detail="اعتماد المخبر غير ساري المفعول")
     evidence.verification_status = payload.status
     _audit(db, batch.id, "evidence_review", "pending", payload.status)
     db.commit()
