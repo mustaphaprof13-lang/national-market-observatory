@@ -113,3 +113,53 @@ def test_organization_account_registration_rejects_short_password():
             },
         )
     assert response.status_code == 422
+
+
+
+def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch):
+    from sqlalchemy.exc import IntegrityError
+    from app.api.routes import auth as auth_routes
+
+    monkeypatch.setattr(auth_routes, "deliver_token", lambda user, token, purpose: None)
+    setup = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة سباق التسجيل {uuid.uuid4().hex[:10]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="approved",
+    )
+    setup.add(organization)
+    setup.commit()
+    organization_id = organization.id
+    setup.close()
+    db = SessionLocal()
+
+    def fail_flush():
+        raise IntegrityError("INSERT organization_users", {}, Exception("unique email violation"))
+
+    def override_db():
+        try:
+            db.flush = fail_flush
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[auth_routes.get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "organization_id": str(organization_id),
+                    "email": f"race-{uuid.uuid4().hex[:8]}@example.dz",
+                    "password": "Correct-Horse-42!",
+                },
+            )
+        assert response.status_code == 409
+        assert response.json()["detail"] == "هذا البريد الإلكتروني مسجل مسبقًا"
+    finally:
+        app.dependency_overrides.pop(auth_routes.get_db, None)
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
