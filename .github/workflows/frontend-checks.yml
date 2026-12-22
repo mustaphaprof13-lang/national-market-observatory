@@ -54,6 +54,10 @@ jobs:
               '/api/v1/products/me/',
               '/api/v1/batches/me',
               '/evidence/me',
+              '/api/v1/admin/reviews/batches/pending',
+              '/api/v1/admin/reviews/evidence/pending',
+              'data-review-kind="batch"',
+              'data-review-kind="evidence"',
               'id="variantForm"',
               'id="orgBatchForm"',
           ]
