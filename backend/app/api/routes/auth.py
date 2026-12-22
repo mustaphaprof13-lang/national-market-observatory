@@ -75,6 +75,7 @@ def create_access_token(user: OrganizationUser) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": str(user.id),
+        "ver": user.token_version,
         "iss": TOKEN_ISSUER,
         "aud": TOKEN_AUDIENCE,
         "iat": now,
@@ -101,7 +102,7 @@ def get_current_user(
             algorithms=["HS256"],
             issuer=TOKEN_ISSUER,
             audience=TOKEN_AUDIENCE,
-            options={"require": ["exp", "iat", "sub", "iss", "aud"]},
+            options={"require": ["exp", "iat", "sub", "iss", "aud", "ver"]},
         )
         user_id = UUID(payload["sub"])
     except (jwt.InvalidTokenError, ValueError, KeyError):
@@ -112,6 +113,7 @@ def get_current_user(
         .join(Organization, Organization.id == OrganizationUser.organization_id)
         .where(
             OrganizationUser.id == user_id,
+            OrganizationUser.token_version == payload.get("ver"),
             OrganizationUser.status == "approved",
             Organization.status == "approved",
         )
