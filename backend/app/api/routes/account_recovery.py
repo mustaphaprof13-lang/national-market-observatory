@@ -2,7 +2,7 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -16,6 +16,14 @@ from app.models.organization_user import OrganizationUser
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Email verification and account recovery"])
 password_hasher = PasswordHash.recommended()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 
 class TokenRequest(BaseModel):
@@ -65,7 +73,7 @@ def consume_token(db: Session, raw: str, purpose: str) -> AuthActionToken:
 
 
 @router.get("/verify-email")
-def verify_email(token: str, db: Session = Depends(lambda: get_db())):
+def verify_email(token: str, db: Session = Depends(get_db)):
     record = consume_token(db, token, "email_verification")
     user = db.get(OrganizationUser, record.user_id)
     if user is None:
@@ -76,7 +84,7 @@ def verify_email(token: str, db: Session = Depends(lambda: get_db())):
 
 
 @router.post("/verification/resend")
-def resend_verification(payload: dict, db: Session = Depends(lambda: get_db())):
+def resend_verification(payload: dict, db: Session = Depends(get_db)):
     email = str(payload.get("email", "")).strip().lower()
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None and not user.email_verified:
@@ -90,7 +98,7 @@ def resend_verification(payload: dict, db: Session = Depends(lambda: get_db())):
 
 
 @router.post("/password-reset/request")
-def request_password_reset(payload: dict, db: Session = Depends(lambda: get_db())):
+def request_password_reset(payload: dict, db: Session = Depends(get_db)):
     email = str(payload.get("email", "")).strip().lower()
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None:
@@ -104,7 +112,7 @@ def request_password_reset(payload: dict, db: Session = Depends(lambda: get_db()
 
 
 @router.post("/password-reset/confirm")
-def confirm_password_reset(payload: PasswordResetRequest, db: Session = Depends(lambda: get_db())):
+def confirm_password_reset(payload: PasswordResetRequest, db: Session = Depends(get_db)):
     record = consume_token(db, payload.token, "password_reset")
     user = db.get(OrganizationUser, record.user_id)
     if user is None:
@@ -116,11 +124,3 @@ def confirm_password_reset(payload: PasswordResetRequest, db: Session = Depends(
     ).values(used_at=datetime.now(timezone.utc)))
     db.commit()
     return {"success": True, "message": "تم تغيير كلمة المرور. يمكنك تسجيل الدخول الآن."}
-
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
