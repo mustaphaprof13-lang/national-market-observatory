@@ -13,6 +13,8 @@ def test_production_configuration_rejects_short_secrets(monkeypatch):
     monkeypatch.setattr(settings, "smtp_username", None)
     monkeypatch.setattr(settings, "smtp_password", None)
     monkeypatch.setattr(settings, "smtp_from", None)
+    monkeypatch.setattr(settings, "redis_url", None)
+    monkeypatch.setattr(settings, "cors_origins", "")
 
     with pytest.raises(RuntimeError, match="Unsafe production configuration"):
         validate_production_settings()
@@ -28,6 +30,7 @@ def test_production_configuration_accepts_secure_values(monkeypatch):
     monkeypatch.setattr(settings, "smtp_password", "mail-secret")
     monkeypatch.setattr(settings, "smtp_from", "accounts@example")
     monkeypatch.setattr(settings, "redis_url", "redis://redis:6379/0")
+    monkeypatch.setattr(settings, "cors_origins", "https://portal.example.dz")
 
     validate_production_settings()
 
