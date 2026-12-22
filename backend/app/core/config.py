@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     evidence_s3_region: str = "us-east-1"
     evidence_s3_access_key: str | None = None
     evidence_s3_secret_key: str | None = None
+    evidence_clamav_host: str | None = None
+    evidence_clamav_port: int = 3310
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
     
