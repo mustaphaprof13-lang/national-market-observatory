@@ -995,3 +995,42 @@ def test_legacy_evidence_review_rechecks_current_laboratory_accreditation(
         )
         cleanup.commit()
         cleanup.close()
+
+
+def test_batch_verification_hides_batches_of_unapproved_organizations(published_batch):
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة مرفوضة {uuid.uuid4().hex[:8]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="rejected",
+    )
+    db.add(organization)
+    db.flush()
+    product = db.get(Product, published_batch["product_id"])
+    product.organization_id = organization.id
+    db.commit()
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            by_id = client.get(
+                f"/api/v1/batches/{published_batch['id']}/verification"
+            )
+            by_number = client.get(
+                "/api/v1/batches/verification",
+                params={"batch_number": published_batch["number"]},
+            )
+        assert by_id.status_code == 404
+        assert by_number.status_code == 404
+    finally:
+        cleanup = SessionLocal()
+        product = cleanup.get(Product, published_batch["product_id"])
+        if product is not None:
+            product.organization_id = None
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete(
+            synchronize_session=False
+        )
+        cleanup.commit()
+        cleanup.close()
