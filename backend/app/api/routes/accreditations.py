@@ -133,7 +133,7 @@ def review_accreditation(
         select(LaboratoryAccreditation).where(
             LaboratoryAccreditation.id == accreditation_id,
             LaboratoryAccreditation.status == "pending",
-        )
+        ).with_for_update()
     )
     if item is None:
         raise HTTPException(status_code=404, detail="طلب الاعتماد غير موجود أو سبق البت فيه")
