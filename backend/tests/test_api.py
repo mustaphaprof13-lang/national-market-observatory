@@ -1076,3 +1076,69 @@ def test_batch_verification_number_lookup_ignores_case_and_outer_whitespace(
         )
     assert response.status_code == 200
     assert response.json()["data"]["batch"]["id"] == str(published_batch["id"])
+
+def test_organization_legal_name_unique_index_normalizes_case_and_outer_whitespace():
+    from sqlalchemy.exc import IntegrityError
+    from app.models.organization import Organization
+
+    base_name = f"Unique Org {uuid.uuid4().hex[:8]}"
+    db = SessionLocal()
+    original = Organization(
+        legal_name=f"  {base_name}  ",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(original)
+    db.commit()
+    original_id = original.id
+
+    duplicate = Organization(
+        legal_name=base_name.lower(),
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(duplicate)
+    try:
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+    finally:
+        db.query(Organization).filter(Organization.id == original_id).delete()
+        db.commit()
+        db.close()
+
+
+def test_organization_registration_api_rejects_case_and_whitespace_duplicate():
+    from app.models.organization import Organization
+
+    legal_name = f"شركة اختبار {uuid.uuid4().hex[:8]}"
+    db = SessionLocal()
+    original = Organization(
+        legal_name=legal_name,
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="pending",
+    )
+    db.add(original)
+    db.commit()
+    original_id = original.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/organizations",
+                json={
+                    "legal_name": f"  {legal_name.upper()}  ",
+                    "organization_type": "manufacturer",
+                    "country_code": "DZ",
+                },
+            )
+        assert response.status_code == 409
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Organization).filter(Organization.id == original_id).delete()
+        cleanup.commit()
+        cleanup.close()
