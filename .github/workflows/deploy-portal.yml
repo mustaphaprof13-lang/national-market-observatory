@@ -1,11 +1,6 @@
 name: Deploy organization portal
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "frontend/**"
-      - ".github/workflows/deploy-portal.yml"
   workflow_dispatch:
 
 permissions:
