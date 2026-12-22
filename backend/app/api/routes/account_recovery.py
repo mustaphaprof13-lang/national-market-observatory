@@ -60,12 +60,18 @@ def deliver_token(user: OrganizationUser, raw: str, purpose: str) -> None:
 
 def consume_token(db: Session, raw: str, purpose: str) -> AuthActionToken:
     digest = hashlib.sha256(raw.encode()).hexdigest()
-    record = db.scalar(select(AuthActionToken).where(
-        AuthActionToken.token_hash == digest,
-        AuthActionToken.purpose == purpose,
-        AuthActionToken.used_at.is_(None),
-        AuthActionToken.expires_at > datetime.now(timezone.utc),
-    ))
+    # Lock the token row so two concurrent requests cannot both consume
+    # the same verification or password-reset token.
+    record = db.scalar(
+        select(AuthActionToken)
+        .where(
+            AuthActionToken.token_hash == digest,
+            AuthActionToken.purpose == purpose,
+            AuthActionToken.used_at.is_(None),
+            AuthActionToken.expires_at > datetime.now(timezone.utc),
+        )
+        .with_for_update()
+    )
     if record is None:
         raise HTTPException(status_code=400, detail="الرابط غير صالح أو منتهي الصلاحية أو سبق استخدامه")
     record.used_at = datetime.now(timezone.utc)
