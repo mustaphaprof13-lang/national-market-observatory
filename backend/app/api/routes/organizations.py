@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
@@ -63,9 +64,10 @@ class OrganizationReview(BaseModel):
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def submit_organization(payload: OrganizationSubmission, db: Session = Depends(get_db)):
+    normalized_name = payload.legal_name.strip().lower()
     duplicate = db.scalar(
         select(Organization.id).where(
-            func.lower(Organization.legal_name) == payload.legal_name.lower()
+            func.lower(func.btrim(Organization.legal_name)) == normalized_name
         ).limit(1)
     )
     if duplicate is not None:
@@ -82,7 +84,15 @@ def submit_organization(payload: OrganizationSubmission, db: Session = Depends(g
         status="pending",
     )
     db.add(organization)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # The database unique index also protects concurrent submissions.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="سبق تسجيل مؤسسة بهذا الاسم؛ يرجى التواصل مع إدارة المرصد",
+        )
     db.refresh(organization)
 
     return {
@@ -191,6 +201,7 @@ def list_organization_review_audit(
         ],
         "meta": {"limit": limit, "offset": offset, "count": len(records)},
     }
+
 
 
 @router.patch("/{organization_id}/review", dependencies=[Depends(require_admin)])
