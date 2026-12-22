@@ -1,12 +1,16 @@
+from unittest.mock import AsyncMock
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from redis.asyncio import Redis
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.core.rate_limit import AuthRateLimitMiddleware
 
 
-def test_auth_endpoints_return_429_after_configured_limit():
+def _test_app(**middleware_options):
     test_app = FastAPI()
-    test_app.add_middleware(AuthRateLimitMiddleware, limit=2, window_seconds=60)
+    test_app.add_middleware(AuthRateLimitMiddleware, limit=2, window_seconds=60, **middleware_options)
 
     @test_app.post("/api/v1/auth/login")
     def login():
@@ -16,7 +20,11 @@ def test_auth_endpoints_return_429_after_configured_limit():
     def register():
         return {"ok": True}
 
-    with TestClient(test_app) as client:
+    return test_app
+
+
+def test_auth_endpoints_return_429_after_configured_limit():
+    with TestClient(_test_app()) as client:
         first = client.post("/api/v1/auth/login")
         second = client.post("/api/v1/auth/login")
         third = client.post("/api/v1/auth/login")
@@ -27,3 +35,28 @@ def test_auth_endpoints_return_429_after_configured_limit():
     assert third.status_code == 429
     assert int(third.headers["Retry-After"]) >= 1
     assert separate_path.status_code == 200
+
+
+def test_redis_backend_shares_limit_and_returns_429(monkeypatch):
+    redis_client = AsyncMock()
+    redis_client.eval.side_effect = [[1, 60], [2, 60], [3, 59]]
+    monkeypatch.setattr(Redis, "from_url", lambda *args, **kwargs: redis_client)
+
+    with TestClient(_test_app(redis_url="redis://localhost:6379/0")) as client:
+        responses = [client.post("/api/v1/auth/login") for _ in range(3)]
+
+    assert [response.status_code for response in responses] == [200, 200, 429]
+    assert redis_client.eval.await_count == 3
+    assert responses[2].headers["Retry-After"] == "59"
+
+
+def test_redis_failure_fails_closed(monkeypatch):
+    redis_client = AsyncMock()
+    redis_client.eval.side_effect = RedisConnectionError("Redis unavailable")
+    monkeypatch.setattr(Redis, "from_url", lambda *args, **kwargs: redis_client)
+
+    with TestClient(_test_app(redis_url="redis://localhost:6379/0")) as client:
+        response = client.post("/api/v1/auth/login")
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
