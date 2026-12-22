@@ -407,7 +407,8 @@ def list_pending_batches(
 
 @router.patch("/batches/{batch_id}/review", dependencies=[Depends(require_admin)])
 def review_batch(batch_id: UUID, payload: BatchReview, db: Session = Depends(get_db)):
-    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending"))
+    # Lock and recheck pending state to serialize concurrent decisions on this legacy review route.
+    batch = db.scalar(select(Batch).where(Batch.id == batch_id, Batch.status == "pending").with_for_update())
     if batch is None:
         raise HTTPException(status_code=404, detail="طلب الدفعة غير موجود أو سبق البت فيه")
 
@@ -519,7 +520,7 @@ def review_batch_evidence(
             EvidenceRecord.id == evidence_id,
             EvidenceRecord.subject_type == "batch",
             EvidenceRecord.verification_status == "pending",
-        )
+        ).with_for_update()
     )
     if evidence is None:
         raise HTTPException(status_code=404, detail="الدليل غير موجود أو سبق البت فيه")
