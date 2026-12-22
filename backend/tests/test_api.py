@@ -422,6 +422,18 @@ def test_admin_cannot_review_organization_twice(monkeypatch):
         assert first.status_code == 200
         assert first.json()["data"]["status"] == "rejected"
         assert second.status_code == 404
+
+        audit = client.get(
+            "/api/v1/organizations/admin/audit",
+            headers=headers,
+        )
+        organization_events = [
+            item for item in audit.json()["data"]
+            if item["organization_id"] == str(organization_id)
+        ]
+        assert audit.status_code == 200
+        assert len(organization_events) == 1
+        assert organization_events[0]["new_status"] == "rejected"
     finally:
         cleanup = SessionLocal()
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()

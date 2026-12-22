@@ -210,11 +210,16 @@ def review_organization(
     payload: OrganizationReview,
     db: Session = Depends(get_db),
 ):
+    # Lock the pending row so concurrent admin decisions serialize. After the
+    # first transaction commits, a waiting reviewer rechecks the status and
+    # cannot create a second audit event or overwrite the final decision.
     organization = db.scalar(
-        select(Organization).where(
+        select(Organization)
+        .where(
             Organization.id == organization_id,
             Organization.status == "pending",
         )
+        .with_for_update()
     )
     if organization is None:
         raise HTTPException(
