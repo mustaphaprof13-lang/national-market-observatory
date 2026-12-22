@@ -12,17 +12,44 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.admin_reviews import router as admin_reviews_router
 from app.api.routes.account_recovery import router as account_recovery_router
 
+
+def validate_production_settings():
+    """Fail closed when production is configured with insecure or local defaults."""
+    if settings.app_env.lower() != "production":
+        return
+
+    problems = []
+    if len(settings.secret_key) < 32:
+        problems.append("SECRET_KEY must contain at least 32 characters")
+    if not settings.admin_api_key or len(settings.admin_api_key) < 32:
+        problems.append("ADMIN_API_KEY must be a separate key of at least 32 characters")
+    if not settings.account_action_base_url.startswith("https://"):
+        problems.append("ACCOUNT_ACTION_BASE_URL must use HTTPS")
+    if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from]):
+        problems.append("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM are required")
+    if problems:
+        raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
+
+
+production = settings.app_env.lower() == "production"
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
-    description="المرصد الوطني للسوق الجزائرية"
+    description="المرصد الوطني للسوق الجزائرية",
+    docs_url=None if production else "/docs",
+    redoc_url=None if production else "/redoc",
+    openapi_url=None if production else "/openapi.json",
 )
 app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60)
 
 
 @app.on_event("startup")
-def create_database_tables():
-    Base.metadata.create_all(bind=engine)
+def initialize_application():
+    validate_production_settings()
+    # Production databases are managed by Alembic deployment migrations.
+    # create_all remains a convenient bootstrap only for development/test.
+    if not production:
+        Base.metadata.create_all(bind=engine)
 
 
 app.include_router(catalog_router)
@@ -49,5 +76,5 @@ def root():
     return {
         "name": settings.app_name,
         "message": "مرحبا بك في النواة التقنية للمرصد الوطني للسوق الجزائرية",
-        "docs": "/docs"
+        "docs": "/docs" if not production else None,
     }
