@@ -5,7 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import require_admin
@@ -73,14 +74,18 @@ def decide_batch(batch_id: UUID, payload: BatchDecision, db: Session = Depends(g
                 raise HTTPException(409, "المؤسسة المرتبطة بالمنتج غير معتمدة")
         duplicate = db.scalar(select(Batch.id).join(ProductVariant, Batch.variant_id == ProductVariant.id)
             .join(Product, ProductVariant.product_id == Product.id)
-            .where(Batch.batch_number == batch.batch_number, Batch.status == "registered",
+            .where(func.lower(func.trim(Batch.batch_number)) == batch.batch_number.strip().lower(), Batch.status == "registered",
                    Batch.id != batch.id))
         if duplicate:
             raise HTTPException(409, "رقم الدفعة مستخدم بالفعل في سجل منشور؛ لا يمكن اعتماد سجل ملتبس")
     previous = batch.status
     batch.status = payload.status
     audit(db, batch.id, "admin_batch_review", previous, payload.status)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "رقم الدفعة مسجل مسبقًا؛ يجب أن يكون فريدًا بين الدفعات المعتمدة")
     return {"success": True, "data": {"id": str(batch.id), "batch_number": batch.batch_number, "status": batch.status}}
 
 
