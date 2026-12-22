@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.rate_limit import AuthRateLimitMiddleware
 from app.db.session import engine, Base
@@ -29,6 +30,8 @@ def validate_production_settings():
         problems.append("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM are required")
     if not settings.redis_url:
         problems.append("REDIS_URL is required for shared production rate limiting")
+    if not settings.cors_origins.strip():
+        problems.append("CORS_ORIGINS must list the trusted frontend origins")
     if problems:
         raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 
@@ -43,6 +46,14 @@ app = FastAPI(
     openapi_url=None if production else "/openapi.json",
 )
 app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60, redis_url=settings.redis_url)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Admin-Key"],
+    max_age=600,
+)
 
 
 @app.on_event("startup")
