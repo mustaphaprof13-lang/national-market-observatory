@@ -5,6 +5,7 @@ Revises: 20261222_0006
 """
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy import inspect
 
 revision = "20261222_0007"
 down_revision = "20261222_0006"
@@ -15,17 +16,23 @@ INDEX_NAME = "uq_product_variants_org_normalized_sku"
 
 
 def upgrade() -> None:
-    op.add_column(
-        "product_variants",
-        sa.Column("organization_id", sa.UUID(), nullable=True),
-    )
-    op.create_foreign_key(
-        "fk_product_variants_organization_id",
-        "product_variants",
-        "organizations",
-        ["organization_id"],
-        ["id"],
-    )
+    inspector = inspect(op.get_bind())
+    columns = {column["name"] for column in inspector.get_columns("product_variants")}
+    if "organization_id" not in columns:
+        op.add_column(
+            "product_variants",
+            sa.Column("organization_id", sa.UUID(), nullable=True),
+        )
+
+    foreign_keys = {constraint["name"] for constraint in inspector.get_foreign_keys("product_variants")}
+    if "fk_product_variants_organization_id" not in foreign_keys:
+        op.create_foreign_key(
+            "fk_product_variants_organization_id",
+            "product_variants",
+            "organizations",
+            ["organization_id"],
+            ["id"],
+        )
     op.execute(sa.text("""
         UPDATE product_variants AS variant
         SET organization_id = product.organization_id
