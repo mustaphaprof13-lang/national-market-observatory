@@ -34,6 +34,8 @@ def test_database_rejects_blank_batch_number_and_nonpositive_variant_quantity():
     category_id, organization_id, product_id, variant_id = (
         category.id, organization.id, product.id, variant.id
     )
+    # Persist fixtures so rolling back the first rejected write does not erase them.
+    db.commit()
     try:
         db.add(Batch(
             variant_id=variant_id,
@@ -46,6 +48,7 @@ def test_database_rejects_blank_batch_number_and_nonpositive_variant_quantity():
         db.rollback()
 
         variant = db.get(ProductVariant, variant_id)
+        assert variant is not None
         variant.net_quantity = 0
         with pytest.raises(DBAPIError):
             db.flush()
