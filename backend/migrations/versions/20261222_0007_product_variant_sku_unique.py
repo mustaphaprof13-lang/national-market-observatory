@@ -24,8 +24,14 @@ def upgrade() -> None:
             sa.Column("organization_id", sa.UUID(), nullable=True),
         )
 
-    foreign_keys = {constraint["name"] for constraint in inspector.get_foreign_keys("product_variants")}
-    if "fk_product_variants_organization_id" not in foreign_keys:
+    foreign_keys = inspector.get_foreign_keys("product_variants")
+    has_organization_fk = any(
+        constraint.get("referred_table") == "organizations"
+        and constraint.get("constrained_columns") == ["organization_id"]
+        and constraint.get("referred_columns") == ["id"]
+        for constraint in foreign_keys
+    )
+    if not has_organization_fk:
         op.create_foreign_key(
             "fk_product_variants_organization_id",
             "product_variants",
