@@ -47,6 +47,12 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
             assert created.status_code == 201
             variant_id = uuid.UUID(created.json()["data"]["id"])
             assert created.json()["data"]["product_id"] == str(ids[5])
+            duplicate = client.post(f"/api/v1/products/me/{ids[5]}/variants", headers=ha,
+                json={**payload, "sku": f"  sku-{suffix.lower()}  "})
+            assert duplicate.status_code == 409
+            other_org = client.post(f"/api/v1/products/me/{ids[6]}/variants", headers=hb,
+                json={**payload, "sku": f"SKU-{suffix}"})
+            assert other_org.status_code == 201
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants", headers=ha).status_code == 200
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants", headers=hb).status_code == 404
             assert client.patch(f"/api/v1/products/me/{ids[5]}/variants/{variant_id}",
@@ -63,8 +69,7 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants").status_code == 401
     finally:
         cleanup = SessionLocal()
-        if variant_id:
-            cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete()
+        cleanup.query(ProductVariant).filter(ProductVariant.product_id.in_([ids[5], ids[6]])).delete(synchronize_session=False)
         cleanup.query(Product).filter(Product.id.in_([ids[5], ids[6]])).delete()
         cleanup.query(OrganizationUser).filter(OrganizationUser.id.in_([ids[3], ids[4]])).delete(synchronize_session=False)
         cleanup.query(Organization).filter(Organization.id.in_([ids[1], ids[2]])).delete()

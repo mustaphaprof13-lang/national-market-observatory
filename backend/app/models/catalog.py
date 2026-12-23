@@ -36,6 +36,7 @@ class ProductVariant(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     product_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("products.id"), nullable=False)
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id"))
     variant_name: Mapped[str | None] = mapped_column(String(200))
     sku: Mapped[str | None] = mapped_column(String(120))
     net_quantity: Mapped[float | None] = mapped_column(Numeric(14, 3))
