@@ -109,5 +109,18 @@ def downgrade() -> None:
     op.execute(sa.text("DROP TRIGGER IF EXISTS trg_product_variant_sync_organization ON product_variants"))
     op.execute(sa.text("DROP FUNCTION IF EXISTS sync_variant_organization_id()"))
     op.drop_index(INDEX_NAME, table_name="product_variants")
-    op.drop_constraint("fk_product_variants_organization_id", "product_variants", type_="foreignkey")
-    op.drop_column("product_variants", "organization_id")
+    inspector = inspect(op.get_bind())
+    for foreign_key in inspector.get_foreign_keys("product_variants"):
+        if (
+            foreign_key.get("referred_table") == "organizations"
+            and foreign_key.get("constrained_columns") == ["organization_id"]
+            and foreign_key.get("referred_columns") == ["id"]
+            and foreign_key.get("name")
+        ):
+            op.drop_constraint(
+                foreign_key["name"], "product_variants", type_="foreignkey"
+            )
+            break
+    columns = {column["name"] for column in inspector.get_columns("product_variants")}
+    if "organization_id" in columns:
+        op.drop_column("product_variants", "organization_id")
