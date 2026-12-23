@@ -81,7 +81,7 @@ def upgrade() -> None:
     """))
     op.execute(sa.text("""
         CREATE TRIGGER trg_product_variant_sync_organization
-        BEFORE INSERT OR UPDATE OF product_id ON product_variants
+        BEFORE INSERT OR UPDATE OF product_id, organization_id ON product_variants
         FOR EACH ROW EXECUTE FUNCTION sync_variant_organization_id()
     """))
     op.execute(sa.text("""
