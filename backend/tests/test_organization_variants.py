@@ -54,7 +54,9 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
 
             # Exercise the database constraint directly, bypassing API pre-checks.
             direct_duplicate = ProductVariant(
-                product_id=ids[5], organization_id=ids[1],
+                # Deliberately claim another tenant: the DB trigger must derive
+                # ownership from the product before the unique index is checked.
+                product_id=ids[5], organization_id=ids[2],
                 variant_name="نسخة مكررة عبر قاعدة البيانات",
                 sku=f"  sku-{suffix.lower()}  ",
                 attributes={},
