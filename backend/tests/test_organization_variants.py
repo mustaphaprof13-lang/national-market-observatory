@@ -89,6 +89,20 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
                                json={**payload, "organization_id": str(ids[2])}).status_code == 422
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants").status_code == 401
 
+            # Direct SQL cannot reassign a variant to a different tenant.
+            ownership_db = SessionLocal()
+            try:
+                ownership_db.query(ProductVariant).filter(
+                    ProductVariant.id == variant_id
+                ).update({ProductVariant.organization_id: ids[2]}, synchronize_session=False)
+                ownership_db.commit()
+                protected_variant = ownership_db.query(ProductVariant).filter(
+                    ProductVariant.id == variant_id
+                ).one()
+                assert protected_variant.organization_id == ids[1]
+            finally:
+                ownership_db.close()
+
             # Give the transferred variant a distinct SKU so the target
             # organization\'s existing SKU does not correctly block transfer.
             transfer_db = SessionLocal()
