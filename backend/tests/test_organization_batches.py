@@ -69,3 +69,38 @@ def test_organization_batch_and_evidence_endpoints_enforce_tenant_isolation(monk
         cleanup.query(Organization).filter(Organization.id.in_(ids["orgs"])).delete(synchronize_session=False)
         cleanup.query(Category).filter(Category.id == ids["category"]).delete(synchronize_session=False)
         cleanup.commit(); cleanup.close()
+
+
+def test_batch_manufacturer_is_synced_to_product_owner():
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"batch-owner-{suffix}", name_ar="اختبار ملكية الدفعة")
+    org_a = Organization(legal_name=f"مالك أ {suffix}", organization_type="manufacturer", country_code="DZ", status="approved")
+    org_b = Organization(legal_name=f"مالك ب {suffix}", organization_type="manufacturer", country_code="DZ", status="approved")
+    product = Product(organization_id=org_a.id, category_id=category.id, product_name="منتج اختبار", status="published")
+    db.add_all([category, org_a, org_b, product])
+    db.flush()
+    variant = ProductVariant(product_id=product.id, organization_id=org_a.id, variant_name="نسخة")
+    db.add(variant)
+    db.flush()
+    batch = Batch(variant_id=variant.id, manufacturer_id=org_b.id, batch_number=f"OWN-{suffix}", status="pending")
+    db.add(batch)
+    db.commit()
+    ids = (category.id, org_a.id, org_b.id, product.id, variant.id, batch.id)
+    try:
+        assert db.get(Batch, ids[5]).manufacturer_id == ids[1]
+        db.query(Product).filter(Product.id == ids[3]).update(
+            {Product.organization_id: ids[2]}, synchronize_session=False
+        )
+        db.commit()
+        db.expire_all()
+        assert db.get(Batch, ids[5]).manufacturer_id == ids[2]
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(Batch).filter(Batch.id == ids[5]).delete(synchronize_session=False)
+        cleanup.query(ProductVariant).filter(ProductVariant.id == ids[4]).delete(synchronize_session=False)
+        cleanup.query(Product).filter(Product.id == ids[3]).delete(synchronize_session=False)
+        cleanup.query(Organization).filter(Organization.id.in_([ids[1], ids[2]])).delete(synchronize_session=False)
+        cleanup.query(Category).filter(Category.id == ids[0]).delete(synchronize_session=False)
+        cleanup.commit()
+        cleanup.close()
