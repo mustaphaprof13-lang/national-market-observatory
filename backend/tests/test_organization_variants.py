@@ -2,6 +2,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
+from sqlalchemy.exc import IntegrityError
 
 from app.api.routes.auth import create_access_token
 from app.core.config import settings
@@ -50,6 +51,24 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
             duplicate = client.post(f"/api/v1/products/me/{ids[5]}/variants", headers=ha,
                 json={**payload, "sku": f"  sku-{suffix.lower()}  "})
             assert duplicate.status_code == 409
+
+            # Exercise the database constraint directly, bypassing API pre-checks.
+            direct_duplicate = ProductVariant(
+                product_id=ids[5], organization_id=ids[1],
+                variant_name="نسخة مكررة عبر قاعدة البيانات",
+                sku=f"  sku-{suffix.lower()}  ",
+                attributes={},
+            )
+            direct_db = SessionLocal()
+            direct_db.add(direct_duplicate)
+            try:
+                direct_db.commit()
+                raise AssertionError("Database unique index accepted a normalized duplicate SKU")
+            except IntegrityError:
+                direct_db.rollback()
+            finally:
+                direct_db.close()
+
             other_org = client.post(f"/api/v1/products/me/{ids[6]}/variants", headers=hb,
                 json={**payload, "sku": f"SKU-{suffix}"})
             assert other_org.status_code == 201
