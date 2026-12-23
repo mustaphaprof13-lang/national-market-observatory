@@ -89,6 +89,17 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
                                json={**payload, "organization_id": str(ids[2])}).status_code == 422
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants").status_code == 401
 
+            # Give the transferred variant a distinct SKU so the target
+            # organization\'s existing SKU does not correctly block transfer.
+            transfer_db = SessionLocal()
+            try:
+                transfer_db.query(ProductVariant).filter(
+                    ProductVariant.id == variant_id
+                ).update({ProductVariant.sku: f"TRANSFER-{suffix}"}, synchronize_session=False)
+                transfer_db.commit()
+            finally:
+                transfer_db.close()
+
             # Directly transfer the parent product to another organization.
             # The DB trigger must propagate the new owner to its variants.
             transfer_db = SessionLocal()
