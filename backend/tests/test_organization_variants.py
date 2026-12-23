@@ -88,6 +88,21 @@ def test_organization_variant_management_is_tenant_scoped(monkeypatch):
             assert client.post(f"/api/v1/products/me/{ids[5]}/variants", headers=ha,
                                json={**payload, "organization_id": str(ids[2])}).status_code == 422
             assert client.get(f"/api/v1/products/me/{ids[5]}/variants").status_code == 401
+
+            # Directly transfer the parent product to another organization.
+            # The DB trigger must propagate the new owner to its variants.
+            transfer_db = SessionLocal()
+            try:
+                transfer_db.query(Product).filter(Product.id == ids[5]).update(
+                    {Product.organization_id: ids[2]}, synchronize_session=False
+                )
+                transfer_db.commit()
+                transferred_variant = transfer_db.query(ProductVariant).filter(
+                    ProductVariant.id == variant_id
+                ).one()
+                assert transferred_variant.organization_id == ids[2]
+            finally:
+                transfer_db.close()
     finally:
         cleanup = SessionLocal()
         cleanup.query(ProductVariant).filter(ProductVariant.product_id.in_([ids[5], ids[6]])).delete(synchronize_session=False)
