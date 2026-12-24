@@ -35,6 +35,9 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         if request.method != "POST" or request.url.path not in {
             "/api/v1/auth/login",
             "/api/v1/auth/register",
+            "/api/v1/auth/verification/resend",
+            "/api/v1/auth/password-reset/request",
+            "/api/v1/auth/password-reset/confirm",
         }:
             return await call_next(request)
 

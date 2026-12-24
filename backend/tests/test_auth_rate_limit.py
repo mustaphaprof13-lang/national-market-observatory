@@ -20,6 +20,18 @@ def _test_app(**middleware_options):
     def register():
         return {"ok": True}
 
+    @test_app.post("/api/v1/auth/verification/resend")
+    def resend_verification():
+        return {"ok": True}
+
+    @test_app.post("/api/v1/auth/password-reset/request")
+    def request_password_reset():
+        return {"ok": True}
+
+    @test_app.post("/api/v1/auth/password-reset/confirm")
+    def confirm_password_reset():
+        return {"ok": True}
+
     return test_app
 
 
@@ -60,3 +72,18 @@ def test_redis_failure_fails_closed(monkeypatch):
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
+
+
+def test_account_recovery_endpoints_return_429_after_configured_limit():
+    paths = [
+        "/api/v1/auth/verification/resend",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+    ]
+    with TestClient(_test_app()) as client:
+        for path in paths:
+            assert client.post(path).status_code == 200
+            assert client.post(path).status_code == 200
+            limited = client.post(path)
+            assert limited.status_code == 429
+            assert int(limited.headers["Retry-After"]) >= 1
