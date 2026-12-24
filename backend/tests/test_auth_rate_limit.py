@@ -168,3 +168,36 @@ def test_revoke_token_marks_token_used_and_commits():
     assert "auth_action_tokens.used_at" in str(statement)
     assert hashlib.sha256(raw.encode()).hexdigest() in statement.compile().params.values()
     db.commit.assert_called_once()
+
+
+from types import SimpleNamespace
+
+from app.api.routes import account_recovery
+
+
+def test_deliver_verification_email_uses_configured_base_url(monkeypatch):
+    sent = []
+    monkeypatch.setattr(account_recovery.settings, "account_action_base_url", "https://observatory.example/actions/")
+    monkeypatch.setattr(account_recovery, "send_account_email", lambda *args: sent.append(args))
+
+    account_recovery.deliver_token(SimpleNamespace(email="user@example.com"), "raw-token", "email_verification")
+
+    recipient, subject, body = sent[0]
+    assert recipient == "user@example.com"
+    assert "تأكيد البريد الإلكتروني" in subject
+    assert "https://observatory.example/actions/verify-email?token=raw-token" in body
+    assert "24 ساعة" in body
+
+
+def test_deliver_password_reset_email_uses_reset_route(monkeypatch):
+    sent = []
+    monkeypatch.setattr(account_recovery.settings, "account_action_base_url", "https://observatory.example")
+    monkeypatch.setattr(account_recovery, "send_account_email", lambda *args: sent.append(args))
+
+    account_recovery.deliver_token(SimpleNamespace(email="user@example.com"), "raw-token", "password_reset")
+
+    recipient, subject, body = sent[0]
+    assert recipient == "user@example.com"
+    assert "استعادة كلمة المرور" in subject
+    assert "https://observatory.example/reset-password?token=raw-token" in body
+    assert "30 دقيقة" in body
