@@ -201,3 +201,31 @@ def test_deliver_password_reset_email_uses_reset_route(monkeypatch):
     assert "استعادة كلمة المرور" in subject
     assert "https://observatory.example/reset-password?token=raw-token" in body
     assert "30 دقيقة" in body
+
+
+import pytest
+from fastapi import HTTPException
+
+
+@pytest.mark.parametrize(
+    "endpoint,purpose,payload",
+    [
+        (account_recovery.resend_verification, "email_verification", RecoveryEmailRequest(email="user@example.com")),
+        (account_recovery.request_password_reset, "password_reset", RecoveryEmailRequest(email="user@example.com")),
+    ],
+)
+def test_failed_recovery_email_revokes_issued_token(monkeypatch, endpoint, purpose, payload):
+    db = MagicMock()
+    user = SimpleNamespace(email="user@example.com", email_verified=False)
+    db.scalar.return_value = user
+    revoke_calls = []
+    monkeypatch.setattr(account_recovery, "issue_token", lambda *args: "raw-token")
+    monkeypatch.setattr(account_recovery, "deliver_token", lambda *args: (_ for _ in ()).throw(RuntimeError("SMTP failed")))
+    monkeypatch.setattr(account_recovery, "revoke_token", lambda session, raw: revoke_calls.append((session, raw)))
+
+    with pytest.raises(HTTPException) as exc:
+        endpoint(payload, db)
+
+    assert exc.value.status_code == 503
+    assert revoke_calls == [(db, "raw-token")]
+    db.commit.assert_called_once()
