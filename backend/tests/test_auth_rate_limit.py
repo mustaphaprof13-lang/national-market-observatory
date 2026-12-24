@@ -209,7 +209,7 @@ from types import SimpleNamespace
 def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
     db = MagicMock()
     record = SimpleNamespace(user_id="user-id")
-    user = SimpleNamespace(password_hash="old-hash", token_version=4)
+    user = SimpleNamespace(id="user-id", password_hash="old-hash", token_version=4)
     db.get.return_value = user
     monkeypatch.setattr(account_recovery, "consume_token", lambda *args: record)
     monkeypatch.setattr(account_recovery.password_hasher, "hash", lambda password: "new-hash")
