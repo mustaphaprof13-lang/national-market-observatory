@@ -361,3 +361,38 @@ def test_resend_verification_delivers_fresh_token_to_unverified_account(monkeypa
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_resend_verification_invalidates_previous_unused_link(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    old_token = issue_token(db, db.get(OrganizationUser, user_id), "email_verification", timedelta(hours=24))
+    db.commit()
+    db.close()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: delivered.append(body),
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post("/api/v1/auth/verification/resend", json={"email": email})
+            assert response.status_code == 200
+            assert client.get("/api/v1/auth/verify-email", params={"token": old_token}).status_code == 400
+            new_token = delivered[0].split("verify-email?token=", 1)[1].split()[0]
+            verified = client.get("/api/v1/auth/verify-email", params={"token": new_token})
+            assert verified.status_code == 200
+
+        db = SessionLocal()
+        tokens = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == user_id,
+            AuthActionToken.purpose == "email_verification",
+        ).all()
+        assert len(tokens) == 2
+        assert all(token.used_at is not None for token in tokens)
+        assert db.get(OrganizationUser, user_id).email_verified is True
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
