@@ -38,6 +38,6 @@ def scan_evidence_file(content: bytes) -> bool:
         return True
     if result.startswith("stream: ") and result.endswith(" FOUND"):
         signature = result[len("stream: "):-len(" FOUND")]
-        if signature.strip():
+        if signature.strip() and any(char.isalnum() for char in signature):
             return False
     raise RuntimeError("ClamAV returned an invalid scan result")
