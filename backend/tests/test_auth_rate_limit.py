@@ -155,9 +155,16 @@ from app.api.routes.account_recovery import revoke_token
 
 
 def test_revoke_token_marks_token_used_and_commits():
-    db = MagicMock()
+    import hashlib
 
-    revoke_token(db, "raw-recovery-token")
+    db = MagicMock()
+    raw = "raw-recovery-token"
+
+    revoke_token(db, raw)
 
     db.execute.assert_called_once()
+    statement = db.execute.call_args.args[0]
+    assert "auth_action_tokens.token_hash" in str(statement)
+    assert "auth_action_tokens.used_at" in str(statement)
+    assert hashlib.sha256(raw.encode()).hexdigest() in statement.compile().params.values()
     db.commit.assert_called_once()
