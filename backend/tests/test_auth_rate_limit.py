@@ -216,7 +216,7 @@ from fastapi import HTTPException
 )
 def test_failed_recovery_email_revokes_issued_token(monkeypatch, endpoint, purpose, payload):
     db = MagicMock()
-    user = SimpleNamespace(email="user@example.com", email_verified=False)
+    user = SimpleNamespace(id="user-id", email="user@example.com", email_verified=False)
     db.scalar.return_value = user
     revoke_calls = []
     monkeypatch.setattr(account_recovery, "issue_token", lambda *args: "raw-token")
