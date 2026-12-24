@@ -293,3 +293,35 @@ def test_email_verification_token_cannot_be_used_for_password_reset():
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_resend_verification_does_not_issue_token_for_already_verified_account(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    user = db.get(OrganizationUser, user_id)
+    user.email_verified = True
+    db.commit()
+    db.close()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: delivered.append((recipient, subject, body)),
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/verification/resend",
+                json={"email": email},
+            )
+            assert response.status_code == 200
+            assert response.json()["success"] is True
+
+        db = SessionLocal()
+        assert db.query(AuthActionToken).filter(AuthActionToken.user_id == user_id).count() == 0
+        assert delivered == []
+        assert db.get(OrganizationUser, user_id).email_verified is True
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
