@@ -147,3 +147,17 @@ def test_password_reset_request_accepts_valid_token_and_password():
     payload = PasswordResetRequest(token="t" * 40, new_password="a-secure-password")
     assert payload.token == "t" * 40
     assert payload.new_password == "a-secure-password"
+
+
+from unittest.mock import MagicMock
+
+from app.api.routes.account_recovery import revoke_token
+
+
+def test_revoke_token_marks_token_used_and_commits():
+    db = MagicMock()
+
+    revoke_token(db, "raw-recovery-token")
+
+    db.execute.assert_called_once()
+    db.commit.assert_called_once()

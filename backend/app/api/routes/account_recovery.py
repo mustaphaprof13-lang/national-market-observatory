@@ -60,6 +60,17 @@ def issue_token(db: Session, user: OrganizationUser, purpose: str, lifetime: tim
     return raw
 
 
+def revoke_token(db: Session, raw: str) -> None:
+    """Invalidate a committed token when its delivery failed, so it cannot be used unseen."""
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    db.execute(
+        update(AuthActionToken)
+        .where(AuthActionToken.token_hash == digest, AuthActionToken.used_at.is_(None))
+        .values(used_at=datetime.now(timezone.utc))
+    )
+    db.commit()
+
+
 def deliver_token(user: OrganizationUser, raw: str, purpose: str) -> None:
     path = "verify-email" if purpose == "email_verification" else "reset-password"
     url = f"{settings.account_action_base_url.rstrip('/')}/{path}?token={raw}"
@@ -113,6 +124,7 @@ def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get
         try:
             deliver_token(user, raw, "email_verification")
         except RuntimeError:
+            revoke_token(db, raw)
             raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
     return {"success": True, "message": "إذا كان الحساب موجودًا ويحتاج إلى تأكيد، فستُرسل رسالة إلى بريده."}
 
@@ -127,6 +139,7 @@ def request_password_reset(payload: RecoveryEmailRequest, db: Session = Depends(
         try:
             deliver_token(user, raw, "password_reset")
         except RuntimeError:
+            revoke_token(db, raw)
             raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
     return {"success": True, "message": "إذا كان البريد مسجلًا، فستُرسل إليه تعليمات الاستعادة."}
 
