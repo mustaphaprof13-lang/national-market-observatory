@@ -245,6 +245,7 @@ def test_expired_email_verification_token_is_rejected():
     organization_id, user_id, email = create_test_account()
     db = SessionLocal()
     raw_token = issue_token(db, db.get(OrganizationUser, user_id), "email_verification", timedelta(hours=24))
+    db.commit()
     token_record = db.query(AuthActionToken).filter(AuthActionToken.user_id == user_id).one()
     token_record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     db.commit()
