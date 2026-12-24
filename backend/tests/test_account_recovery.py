@@ -396,3 +396,39 @@ def test_resend_verification_invalidates_previous_unused_link(monkeypatch):
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_resend_verification_preserves_password_reset_tokens(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    user = db.get(OrganizationUser, user_id)
+    verification_token = issue_token(db, user, "email_verification", timedelta(hours=24))
+    password_reset_token = issue_token(db, user, "password_reset", timedelta(minutes=30))
+    db.commit()
+    db.close()
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: None,
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post("/api/v1/auth/verification/resend", json={"email": email})
+            assert response.status_code == 200
+
+        db = SessionLocal()
+        verification = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == user_id,
+            AuthActionToken.token_hash == __import__("hashlib").sha256(verification_token.encode()).hexdigest(),
+        ).one()
+        reset = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == user_id,
+            AuthActionToken.token_hash == __import__("hashlib").sha256(password_reset_token.encode()).hexdigest(),
+        ).one()
+        assert verification.used_at is not None
+        assert reset.used_at is None
+        assert reset.purpose == "password_reset"
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
