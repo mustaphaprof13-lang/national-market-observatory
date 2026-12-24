@@ -1,5 +1,5 @@
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from pwdlib import PasswordHash
@@ -353,7 +353,7 @@ def test_resend_verification_delivers_fresh_token_to_unverified_account(monkeypa
         ).one()
         assert saved_user.email_verified is False
         assert token.used_at is None
-        assert token.expires_at > token.created_at if hasattr(token, "created_at") else token.expires_at > __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        assert token.expires_at > datetime.now(timezone.utc)
         assert len(delivered) == 1
         assert delivered[0][0] == email
         assert "verify-email?token=" in delivered[0][2]
