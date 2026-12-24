@@ -119,6 +119,12 @@ def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get
     email = payload.email
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None and not user.email_verified:
+        # Only the newest resend link should remain usable.
+        db.execute(update(AuthActionToken).where(
+            AuthActionToken.user_id == user.id,
+            AuthActionToken.purpose == "email_verification",
+            AuthActionToken.used_at.is_(None),
+        ).values(used_at=datetime.now(timezone.utc)))
         raw = issue_token(db, user, "email_verification", timedelta(hours=24))
         db.commit()
         try:
