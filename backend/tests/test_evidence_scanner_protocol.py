@@ -37,12 +37,12 @@ def configure_scanner(monkeypatch, fake):
 
 
 def test_scanner_frames_large_file_in_64k_chunks(monkeypatch):
-    fake = FakeClamAVConnection(b"stream: OK\0")
+    fake = FakeClamAVConnection(b"stream: OK\\0")
     configure_scanner(monkeypatch, fake)
     content = b"x" * (64 * 1024 + 9)
 
     assert scan_evidence_file(content) is True
-    payload = fake.sent[len(b"zINSTREAM\0"):]
+    payload = fake.sent[len(b"zINSTREAM\\0"):]
     first_size = struct.unpack("!I", payload[:4])[0]
     second_offset = 4 + first_size
     second_size = struct.unpack("!I", payload[second_offset:second_offset + 4])[0]
@@ -54,10 +54,34 @@ def test_scanner_frames_large_file_in_64k_chunks(monkeypatch):
 
 
 def test_scanner_rejects_unrecognized_clamav_response(monkeypatch):
-    fake = FakeClamAVConnection(b"stream: ERROR\0")
+    fake = FakeClamAVConnection(b"stream: ERROR\\0")
     configure_scanner(monkeypatch, fake)
 
     with pytest.raises(RuntimeError, match="invalid scan result"):
+        scan_evidence_file(b"sample")
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        b"fake stream: OK\\0",
+        b"stream: not-a-real-clean-result OK\\0",
+        b"stream: : FOUND\\0",
+    ],
+)
+def test_scanner_rejects_forged_or_malformed_success_response(monkeypatch, response):
+    fake = FakeClamAVConnection(response)
+    configure_scanner(monkeypatch, fake)
+
+    with pytest.raises(RuntimeError, match="invalid scan result"):
+        scan_evidence_file(b"sample")
+
+
+def test_scanner_rejects_oversized_response(monkeypatch):
+    fake = FakeClamAVConnection(b"x" * 4097 + b"\\0")
+    configure_scanner(monkeypatch, fake)
+
+    with pytest.raises(RuntimeError, match="maximum allowed size"):
         scan_evidence_file(b"sample")
 
 
