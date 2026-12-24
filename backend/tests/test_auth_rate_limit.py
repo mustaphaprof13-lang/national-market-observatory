@@ -121,3 +121,29 @@ def test_password_reset_request_rejects_short_password():
 
     with pytest.raises(ValidationError):
         PasswordResetRequest(token="t" * 40, new_password="short")
+
+
+def test_password_reset_request_rejects_short_token():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        PasswordResetRequest(token="too-short", new_password="a-secure-password")
+
+
+def test_password_reset_request_rejects_extra_fields():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        PasswordResetRequest(
+            token="t" * 40,
+            new_password="a-secure-password",
+            admin_override=True,
+        )
+
+
+def test_password_reset_request_accepts_valid_token_and_password():
+    payload = PasswordResetRequest(token="t" * 40, new_password="a-secure-password")
+    assert payload.token == "t" * 40
+    assert payload.new_password == "a-secure-password"
