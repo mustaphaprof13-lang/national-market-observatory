@@ -61,6 +61,30 @@ def test_scanner_rejects_unrecognized_clamav_response(monkeypatch):
         scan_evidence_file(b"sample")
 
 
+@pytest.mark.parametrize(
+    "response",
+    [
+        b"fake stream: OK\0",
+        b"stream: not-a-real-clean-result OK\0",
+        b"stream: : FOUND\0",
+    ],
+)
+def test_scanner_rejects_forged_or_malformed_success_response(monkeypatch, response):
+    fake = FakeClamAVConnection(response)
+    configure_scanner(monkeypatch, fake)
+
+    with pytest.raises(RuntimeError, match="invalid scan result"):
+        scan_evidence_file(b"sample")
+
+
+def test_scanner_rejects_oversized_response(monkeypatch):
+    fake = FakeClamAVConnection(b"x" * 4097 + b"\0")
+    configure_scanner(monkeypatch, fake)
+
+    with pytest.raises(RuntimeError, match="maximum allowed size"):
+        scan_evidence_file(b"sample")
+
+
 def test_scanner_fails_closed_when_server_disconnects(monkeypatch):
     fake = FakeClamAVConnection(b"")
     configure_scanner(monkeypatch, fake)
