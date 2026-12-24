@@ -325,3 +325,39 @@ def test_resend_verification_does_not_issue_token_for_already_verified_account(m
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_resend_verification_delivers_fresh_token_to_unverified_account(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: delivered.append((recipient, subject, body)),
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/verification/resend",
+                json={"email": email},
+            )
+            assert response.status_code == 200
+            assert response.json()["success"] is True
+
+        db = SessionLocal()
+        saved_user = db.get(OrganizationUser, user_id)
+        token = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == user_id,
+            AuthActionToken.purpose == "email_verification",
+        ).one()
+        assert saved_user.email_verified is False
+        assert token.used_at is None
+        assert token.expires_at > token.created_at if hasattr(token, "created_at") else token.expires_at > __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        assert len(delivered) == 1
+        assert delivered[0][0] == email
+        assert "verify-email?token=" in delivered[0][2]
+        assert token.token_hash not in delivered[0][2]
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
