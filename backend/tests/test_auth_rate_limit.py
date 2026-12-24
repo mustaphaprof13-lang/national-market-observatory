@@ -72,4 +72,18 @@ def test_redis_failure_fails_closed(monkeypatch):
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "5"
-\n\ndef test_account_recovery_endpoints_return_429_after_configured_limit():\n    paths = [\n        "/api/v1/auth/verification/resend",\n        "/api/v1/auth/password-reset/request",\n        "/api/v1/auth/password-reset/confirm",\n    ]\n    with TestClient(_test_app()) as client:\n        for path in paths:\n            assert client.post(path).status_code == 200\n            assert client.post(path).status_code == 200\n            limited = client.post(path)\n            assert limited.status_code == 429\n            assert int(limited.headers["Retry-After"]) >= 1\n
+
+
+def test_account_recovery_endpoints_return_429_after_configured_limit():
+    paths = [
+        "/api/v1/auth/verification/resend",
+        "/api/v1/auth/password-reset/request",
+        "/api/v1/auth/password-reset/confirm",
+    ]
+    with TestClient(_test_app()) as client:
+        for path in paths:
+            assert client.post(path).status_code == 200
+            assert client.post(path).status_code == 200
+            limited = client.post(path)
+            assert limited.status_code == 429
+            assert int(limited.headers["Retry-After"]) >= 1
