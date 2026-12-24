@@ -87,3 +87,37 @@ def test_account_recovery_endpoints_return_429_after_configured_limit():
             limited = client.post(path)
             assert limited.status_code == 429
             assert int(limited.headers["Retry-After"]) >= 1
+
+
+# Import the production recovery router's request models directly. This catches
+# import-time failures that endpoint middleware-only tests cannot detect.
+from app.api.routes.account_recovery import PasswordResetRequest, RecoveryEmailRequest
+
+
+def test_recovery_email_request_trims_and_normalizes_email():
+    payload = RecoveryEmailRequest(email="  User@Example.COM  ")
+    assert payload.email == "user@example.com"
+
+
+def test_recovery_email_request_rejects_malformed_email():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        RecoveryEmailRequest(email="not-an-email")
+
+
+def test_recovery_email_request_rejects_extra_fields():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        RecoveryEmailRequest(email="user@example.com", extra="unexpected")
+
+
+def test_password_reset_request_rejects_short_password():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        PasswordResetRequest(token="t" * 40, new_password="short")
