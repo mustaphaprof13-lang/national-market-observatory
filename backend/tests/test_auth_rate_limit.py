@@ -229,3 +229,27 @@ def test_failed_recovery_email_revokes_issued_token(monkeypatch, endpoint, purpo
     assert exc.value.status_code == 503
     assert revoke_calls == [(db, "raw-token")]
     db.commit.assert_called_once()
+
+from types import SimpleNamespace
+
+
+def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
+    db = MagicMock()
+    record = SimpleNamespace(user_id="user-id")
+    user = SimpleNamespace(id="user-id", password_hash="old-hash", token_version=4)
+    db.get.return_value = user
+    monkeypatch.setattr(account_recovery, "consume_token", lambda *args: record)
+    monkeypatch.setattr(account_recovery.password_hasher, "hash", lambda password: "new-hash")
+
+    result = account_recovery.confirm_password_reset(
+        PasswordResetRequest(token="t" * 40, new_password="a-secure-password"), db
+    )
+
+    assert result["success"] is True
+    assert user.password_hash == "new-hash"
+    assert user.token_version == 5
+    db.execute.assert_called_once()
+    statement = db.execute.call_args.args[0]
+    assert "auth_action_tokens.user_id" in str(statement)
+    assert "auth_action_tokens.used_at" in str(statement)
+    db.commit.assert_called_once()
