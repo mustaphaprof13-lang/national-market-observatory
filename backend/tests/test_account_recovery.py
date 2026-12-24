@@ -237,3 +237,26 @@ def test_password_reset_revokes_existing_bearer_tokens_immediately():
             assert client.get("/api/v1/auth/me", headers=new_headers).status_code == 200
     finally:
         cleanup_account(organization_id, user_id)
+
+
+def test_expired_email_verification_token_is_rejected():
+    from datetime import datetime, timezone
+
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    raw_token = issue_token(db, db.get(OrganizationUser, user_id), "email_verification", timedelta(hours=24))
+    token_record = db.query(AuthActionToken).filter(AuthActionToken.user_id == user_id).one()
+    token_record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/v1/auth/verify-email", params={"token": raw_token})
+            assert response.status_code == 400
+
+        db = SessionLocal()
+        assert db.get(OrganizationUser, user_id).email_verified is False
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
