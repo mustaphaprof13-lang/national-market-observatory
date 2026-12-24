@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -24,6 +25,19 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+class RecoveryEmailRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    email: str = Field(min_length=6, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.lower()
+        if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", normalized):
+            raise ValueError("يرجى إدخال بريد إلكتروني صالح")
+        return normalized
 
 
 class TokenRequest(BaseModel):
@@ -90,8 +104,8 @@ def verify_email(token: str, db: Session = Depends(get_db)):
 
 
 @router.post("/verification/resend")
-def resend_verification(payload: dict, db: Session = Depends(get_db)):
-    email = str(payload.get("email", "")).strip().lower()
+def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get_db)):
+    email = payload.email
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None and not user.email_verified:
         raw = issue_token(db, user, "email_verification", timedelta(hours=24))
@@ -104,8 +118,8 @@ def resend_verification(payload: dict, db: Session = Depends(get_db)):
 
 
 @router.post("/password-reset/request")
-def request_password_reset(payload: dict, db: Session = Depends(get_db)):
-    email = str(payload.get("email", "")).strip().lower()
+def request_password_reset(payload: RecoveryEmailRequest, db: Session = Depends(get_db)):
+    email = payload.email
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None:
         raw = issue_token(db, user, "password_reset", timedelta(minutes=30))
