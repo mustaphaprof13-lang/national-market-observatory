@@ -432,3 +432,34 @@ def test_resend_verification_preserves_password_reset_tokens(monkeypatch):
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_password_reset_request_does_not_disclose_account_existence(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.deliver_token",
+        lambda user, raw, purpose: delivered.append((user.email, purpose)),
+    )
+    unknown_email = f"missing-{uuid.uuid4().hex[:10]}@example.dz"
+
+    try:
+        with TestClient(app) as client:
+            known = client.post("/api/v1/auth/password-reset/request", json={"email": email})
+            unknown = client.post("/api/v1/auth/password-reset/request", json={"email": unknown_email})
+
+        assert known.status_code == unknown.status_code == 200
+        assert known.json() == unknown.json()
+        assert delivered == [(email, "password_reset")]
+
+        db = SessionLocal()
+        issued = db.query(AuthActionToken).filter(
+            AuthActionToken.user_id == user_id,
+            AuthActionToken.purpose == "password_reset",
+        ).all()
+        assert len(issued) == 1
+        assert issued[0].used_at is None
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
