@@ -139,6 +139,7 @@ def request_password_reset(payload: RecoveryEmailRequest, db: Session = Depends(
         try:
             deliver_token(user, raw, "password_reset")
         except RuntimeError:
+            revoke_token(db, raw)
             raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
     return {"success": True, "message": "إذا كان البريد مسجلًا، فستُرسل إليه تعليمات الاستعادة."}
 
