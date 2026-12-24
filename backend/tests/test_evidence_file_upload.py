@@ -108,6 +108,15 @@ def test_private_evidence_upload_and_admin_only_download(monkeypatch):
             assert download.headers["content-disposition"].endswith(f"evidence-{evidence_id}.pdf\"")
             assert download.headers["cache-control"] == "no-store"
 
+            # A corrupted object must never be served as if it matched the uploaded evidence.
+            stored[storage_key] = (payload + b"tampered", "application/pdf")
+            corrupted = client.get(
+                f"/api/v1/admin/reviews/evidence/{evidence_id}/file",
+                headers={"X-Admin-Key": "private-evidence-admin-test-key"},
+            )
+            assert corrupted.status_code == 503
+            assert "سلامة الملف المخزن" in corrupted.text
+
             rejected = client.post(
                 f"/api/v1/batches/{batch_id}/evidence/me/upload",
                 headers={"Authorization": f"Bearer {token}"},
