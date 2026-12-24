@@ -399,7 +399,7 @@ def test_resend_verification_invalidates_previous_unused_link(monkeypatch):
 
 
 
-def test_resend_verification_preserves_password_reset_tokens():
+def test_resend_verification_preserves_password_reset_tokens(monkeypatch):
     organization_id, user_id, email = create_test_account()
     db = SessionLocal()
     user = db.get(OrganizationUser, user_id)
@@ -407,6 +407,10 @@ def test_resend_verification_preserves_password_reset_tokens():
     password_reset_token = issue_token(db, user, "password_reset", timedelta(minutes=30))
     db.commit()
     db.close()
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.send_account_email",
+        lambda recipient, subject, body: None,
+    )
 
     try:
         with TestClient(app) as client:
