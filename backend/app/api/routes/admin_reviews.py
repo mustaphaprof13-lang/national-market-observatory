@@ -1,4 +1,5 @@
 from datetime import date
+import hashlib
 from io import BytesIO
 from uuid import UUID
 
@@ -117,6 +118,8 @@ def download_evidence_file(evidence_id: UUID, db: Session = Depends(get_db)):
         content = evidence_storage.get_private_object(evidence.file_storage_key)
     except RuntimeError:
         raise HTTPException(503, "خدمة التخزين الخاص غير متاحة حاليًا")
+    if evidence.file_sha256 and hashlib.sha256(content).hexdigest() != evidence.file_sha256:
+        raise HTTPException(503, "تعذر التحقق من سلامة الملف المخزن")
     allowed_types = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
     content_type = evidence.file_content_type if evidence.file_content_type in allowed_types else "application/octet-stream"
     extension = {
