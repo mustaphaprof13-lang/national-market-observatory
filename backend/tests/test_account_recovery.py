@@ -261,3 +261,35 @@ def test_expired_email_verification_token_is_rejected():
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_email_verification_token_cannot_be_used_for_password_reset():
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    raw_token = issue_token(
+        db,
+        db.get(OrganizationUser, user_id),
+        "email_verification",
+        timedelta(hours=24),
+    )
+    db.commit()
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/auth/password-reset/confirm",
+                json={"token": raw_token, "new_password": "Wrong-Purpose-Password-99!"},
+            )
+            assert response.status_code == 400
+
+        db = SessionLocal()
+        saved_user = db.get(OrganizationUser, user_id)
+        assert password_hasher.verify("Old-Password-123!", saved_user.password_hash)
+        assert saved_user.email_verified is False
+        token_record = db.query(AuthActionToken).filter(AuthActionToken.user_id == user_id).one()
+        assert token_record.used_at is None
+        db.close()
+    finally:
+        cleanup_account(organization_id, user_id)
