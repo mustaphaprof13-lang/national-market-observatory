@@ -152,7 +152,7 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
         db.rollback()
         # The unique email constraint is the final guard against concurrent
         # registrations that both pass the pre-insert existence check.
-        raise HTTPException(status_code=409, detail="هذا البريد الإلكتروني مسجل مسبقًا")
+        raise HTTPException(status_code=400, detail="تعذر إتمام التسجيل؛ تحقق من البيانات أو استخدم مسار استعادة الحساب إذا كان لديك حساب سابق")
     db.refresh(user)
     try:
         deliver_token(user, verification_token, "email_verification")
