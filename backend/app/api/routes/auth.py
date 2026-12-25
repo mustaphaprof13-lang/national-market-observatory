@@ -19,7 +19,7 @@ from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.organization import Organization
 from app.models.organization_user import OrganizationUser
-from app.api.routes.account_recovery import issue_token, deliver_token
+from app.api.routes.account_recovery import issue_token, deliver_token, revoke_token
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Organization authentication"])
 password_hasher = PasswordHash.recommended()
@@ -158,6 +158,8 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
         deliver_token(user, verification_token, "email_verification")
     except RuntimeError:
         # The account remains pending; the public resend endpoint can retry delivery.
+        # Revoke the committed token because its verification link was never delivered.
+        revoke_token(db, verification_token)
         raise HTTPException(status_code=503, detail="تعذر إرسال رسالة التأكيد؛ أعد المحاولة عبر طلب إعادة الإرسال")
     return {
         "success": True,
