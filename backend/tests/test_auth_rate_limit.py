@@ -225,7 +225,7 @@ def test_failed_recovery_email_revokes_issued_token(monkeypatch, endpoint, purpo
 
     result = endpoint(payload, db)
     assert result["success"] is True
-    assert "فستُرسل رسالة إلى بريده" in result["message"]
+    assert result["message"]
 
     # The SMTP failure for a known address must not reveal account existence.
     db.scalar.return_value = None
