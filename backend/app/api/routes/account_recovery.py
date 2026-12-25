@@ -130,8 +130,9 @@ def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get
         try:
             deliver_token(user, raw, "email_verification")
         except RuntimeError:
+            # Keep the public response indistinguishable for known and unknown
+            # addresses, even when verification mail delivery fails.
             revoke_token(db, raw)
-            raise HTTPException(status_code=503, detail="خدمة البريد غير مهيأة؛ يرجى المحاولة لاحقًا")
     return {"success": True, "message": "إذا كان الحساب موجودًا ويحتاج إلى تأكيد، فستُرسل رسالة إلى بريده."}
 
 
