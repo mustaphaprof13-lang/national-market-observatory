@@ -135,7 +135,7 @@ def register_account(payload: AccountRegistration, db: Session = Depends(get_db)
     if organization is None:
         raise HTTPException(status_code=400, detail="يجب أن تكون المؤسسة معتمدة قبل إنشاء حساب لها")
     if db.scalar(select(OrganizationUser.id).where(OrganizationUser.email == payload.email)):
-        raise HTTPException(status_code=409, detail="هذا البريد الإلكتروني مسجل مسبقًا")
+        raise HTTPException(status_code=400, detail="تعذر إتمام التسجيل؛ تحقق من البيانات أو استخدم مسار استعادة الحساب إذا كان لديك حساب سابق")
     user = OrganizationUser(
         organization_id=organization.id,
         email=payload.email,
