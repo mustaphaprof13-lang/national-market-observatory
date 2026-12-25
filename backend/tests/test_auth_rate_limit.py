@@ -258,3 +258,34 @@ def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
     assert "auth_action_tokens.user_id" in str(statement)
     assert "auth_action_tokens.used_at" in str(statement)
     db.commit.assert_called_once()
+
+
+from app.api.routes import auth as auth_routes
+from app.api.routes.auth import AccountRegistration
+from uuid import UUID
+
+
+def test_registration_failed_verification_email_revokes_token(monkeypatch):
+    db = MagicMock()
+    organization = SimpleNamespace(id=UUID("00000000-0000-0000-0000-000000000001"))
+    db.scalar.side_effect = [organization, None]
+    issued = []
+    revoked = []
+
+    monkeypatch.setattr(auth_routes.password_hasher, "hash", lambda password: "hashed-password")
+    monkeypatch.setattr(auth_routes, "issue_token", lambda *args: "raw-verification-token")
+    monkeypatch.setattr(auth_routes, "deliver_token", lambda *args: (_ for _ in ()).throw(RuntimeError("SMTP failed")))
+    monkeypatch.setattr(auth_routes, "revoke_token", lambda session, raw: revoked.append((session, raw)))
+
+    payload = AccountRegistration(
+        organization_id=organization.id,
+        email="new-user@example.com",
+        password="a-secure-password",
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        auth_routes.register_account(payload, db)
+
+    assert exc.value.status_code == 503
+    assert revoked == [(db, "raw-verification-token")]
+    db.commit.assert_called_once()
