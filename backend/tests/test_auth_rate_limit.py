@@ -223,14 +223,14 @@ def test_failed_recovery_email_revokes_issued_token(monkeypatch, endpoint, purpo
     monkeypatch.setattr(account_recovery, "deliver_token", lambda *args: (_ for _ in ()).throw(RuntimeError("SMTP failed")))
     monkeypatch.setattr(account_recovery, "revoke_token", lambda session, raw: revoke_calls.append((session, raw)))
 
-    if purpose == "password_reset":
-        result = endpoint(payload, db)
-        assert result["success"] is True
-        assert "إذا كان البريد مسجلًا" in result["message"]
-    else:
-        with pytest.raises(HTTPException) as exc:
-            endpoint(payload, db)
-        assert exc.value.status_code == 503
+    result = endpoint(payload, db)
+    assert result["success"] is True
+    assert result["message"]
+
+    # The SMTP failure for a known address must not reveal account existence.
+    db.scalar.return_value = None
+    unknown_result = endpoint(payload, db)
+    assert unknown_result == result
 
     assert revoke_calls == [(db, "raw-token")]
     db.commit.assert_called_once()
