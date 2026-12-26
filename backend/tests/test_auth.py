@@ -116,7 +116,7 @@ def test_organization_account_registration_rejects_short_password():
 
 
 
-def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch):
+def test_concurrent_duplicate_account_registration_returns_generic_failure(monkeypatch):
     from sqlalchemy.exc import IntegrityError
     from app.api.routes import auth as auth_routes
 
@@ -155,8 +155,8 @@ def test_concurrent_duplicate_account_registration_returns_conflict(monkeypatch)
                     "password": "Correct-Horse-42!",
                 },
             )
-        assert response.status_code == 409
-        assert response.json()["detail"] == "هذا البريد الإلكتروني مسجل مسبقًا"
+        assert response.status_code == 400
+        assert response.json()["detail"] == "تعذر إتمام التسجيل؛ تحقق من البيانات أو استخدم مسار استعادة الحساب إذا كان لديك حساب سابق"
     finally:
         app.dependency_overrides.pop(auth_routes.get_db, None)
         cleanup = SessionLocal()
