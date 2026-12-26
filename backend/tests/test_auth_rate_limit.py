@@ -243,6 +243,7 @@ def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
     record = SimpleNamespace(user_id="user-id")
     user = SimpleNamespace(id="user-id", password_hash="old-hash", token_version=4)
     db.get.return_value = user
+    db.scalar.side_effect = ["user-id", user]
     monkeypatch.setattr(account_recovery, "consume_token", lambda *args: record)
     monkeypatch.setattr(account_recovery.password_hasher, "hash", lambda password: "new-hash")
 
@@ -253,7 +254,7 @@ def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
     assert result["success"] is True
     assert user.password_hash == "new-hash"
     assert user.token_version == 5
-    db.execute.assert_called_once()
+    assert db.execute.call_count == 2
     statement = db.execute.call_args.args[0]
     assert "auth_action_tokens.user_id" in str(statement)
     assert "auth_action_tokens.used_at" in str(statement)
