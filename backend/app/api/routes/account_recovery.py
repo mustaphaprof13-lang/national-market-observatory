@@ -139,8 +139,14 @@ def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get
 @router.post("/password-reset/request")
 def request_password_reset(payload: RecoveryEmailRequest, db: Session = Depends(get_db)):
     email = payload.email
-    user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
+    user = db.scalar(
+        select(OrganizationUser)
+        .where(OrganizationUser.email == email)
+        .with_for_update()
+    )
     if user is not None:
+        # Serialize reset requests for the same account. A concurrent request
+        # waits for this row lock, then revokes the token issued by its predecessor.
         # Keep only the newest outstanding reset link usable for this account.
         db.execute(update(AuthActionToken).where(
             AuthActionToken.user_id == user.id,
