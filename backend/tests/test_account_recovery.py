@@ -491,3 +491,35 @@ def test_password_reset_request_smtp_failure_does_not_disclose_account(monkeypat
         db.close()
     finally:
         cleanup_account(organization_id, user_id)
+
+
+
+def test_password_reset_request_invalidates_previous_unused_link(monkeypatch):
+    organization_id, user_id, email = create_test_account()
+    db = SessionLocal()
+    old_token = issue_token(db, db.get(OrganizationUser, user_id), "password_reset", timedelta(minutes=30))
+    db.commit()
+    db.close()
+    delivered = []
+    monkeypatch.setattr(
+        "app.api.routes.account_recovery.deliver_token",
+        lambda user, raw, purpose: delivered.append(raw),
+    )
+
+    try:
+        with TestClient(app) as client:
+            response = client.post("/api/v1/auth/password-reset/request", json={"email": email})
+            assert response.status_code == 200
+            assert len(delivered) == 1
+            old_attempt = client.post(
+                "/api/v1/auth/password-reset/confirm",
+                json={"token": old_token, "new_password": "Old-Link-Password-99!"},
+            )
+            assert old_attempt.status_code == 400
+            new_attempt = client.post(
+                "/api/v1/auth/password-reset/confirm",
+                json={"token": delivered[0], "new_password": "New-Link-Password-99!"},
+            )
+            assert new_attempt.status_code == 200
+    finally:
+        cleanup_account(organization_id, user_id)

@@ -141,6 +141,12 @@ def request_password_reset(payload: RecoveryEmailRequest, db: Session = Depends(
     email = payload.email
     user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
     if user is not None:
+        # Keep only the newest outstanding reset link usable for this account.
+        db.execute(update(AuthActionToken).where(
+            AuthActionToken.user_id == user.id,
+            AuthActionToken.purpose == "password_reset",
+            AuthActionToken.used_at.is_(None),
+        ).values(used_at=datetime.now(timezone.utc)))
         raw = issue_token(db, user, "password_reset", timedelta(minutes=30))
         db.commit()
         try:
