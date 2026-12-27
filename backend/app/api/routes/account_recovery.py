@@ -105,10 +105,23 @@ def consume_token(db: Session, raw: str, purpose: str) -> AuthActionToken:
 
 @router.get("/verify-email")
 def verify_email(token: str, db: Session = Depends(get_db)):
-    record = consume_token(db, token, "email_verification")
-    user = db.get(OrganizationUser, record.user_id)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    token_owner_id = db.scalar(select(AuthActionToken.user_id).where(
+        AuthActionToken.token_hash == digest,
+        AuthActionToken.purpose == "email_verification",
+    ))
+    if token_owner_id is None:
+        # Preserve the standard invalid-token response without locking an account.
+        consume_token(db, token, "email_verification")
+
+    # Acquire the account lock before the token lock, matching resend's
+    # account-first lock order. This serializes confirmation against resends.
+    user = db.scalar(select(OrganizationUser).where(
+        OrganizationUser.id == token_owner_id
+    ).with_for_update())
     if user is None:
         raise HTTPException(status_code=400, detail="الحساب غير موجود")
+    record = consume_token(db, token, "email_verification")
     user.email_verified = True
     db.commit()
     return {"success": True, "message": "تم تأكيد البريد الإلكتروني. يبقى الحساب خاضعًا لاعتماد الإدارة."}
