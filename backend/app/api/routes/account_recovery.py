@@ -117,7 +117,11 @@ def verify_email(token: str, db: Session = Depends(get_db)):
 @router.post("/verification/resend")
 def resend_verification(payload: RecoveryEmailRequest, db: Session = Depends(get_db)):
     email = payload.email
-    user = db.scalar(select(OrganizationUser).where(OrganizationUser.email == email))
+    user = db.scalar(
+        select(OrganizationUser)
+        .where(OrganizationUser.email == email)
+        .with_for_update()
+    )
     if user is not None and not user.email_verified:
         # Only the newest resend link should remain usable.
         db.execute(update(AuthActionToken).where(
