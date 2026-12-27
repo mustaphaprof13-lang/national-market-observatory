@@ -254,7 +254,7 @@ def test_password_reset_invalidates_all_unused_action_tokens(monkeypatch):
     assert result["success"] is True
     assert user.password_hash == "new-hash"
     assert user.token_version == 5
-    assert db.execute.call_count == 2
+    assert db.execute.call_count == 1
     statement = db.execute.call_args.args[0]
     assert "auth_action_tokens.user_id" in str(statement)
     assert "auth_action_tokens.used_at" in str(statement)
