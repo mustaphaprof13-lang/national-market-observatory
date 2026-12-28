@@ -6,7 +6,7 @@ from app.core.email import send_account_email
 from uuid import UUID
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pwdlib import PasswordHash
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -19,6 +19,7 @@ from app.core.security import require_admin
 from app.db.session import SessionLocal
 from app.models.organization import Organization
 from app.models.organization_user import OrganizationUser
+from app.models.account_audit import AccountAuditLog
 from app.api.routes.account_recovery import issue_token, deliver_token, revoke_token
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Organization authentication"])
@@ -229,6 +230,36 @@ def list_pending_accounts(db: Session = Depends(get_db)):
     }
 
 
+@router.get("/admin/audit", dependencies=[Depends(require_admin)])
+def list_account_review_audit(
+    limit: int =  Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    records = db.scalars(
+        select(AccountAuditLog)
+        .order_by(AccountAuditLog.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "success": True,
+        "data": [
+            {
+                "id": str(item.id),
+                "account_id": str(item.account_id),
+                "actor": item.actor,
+                "action": item.action,
+                "previous_status": item.previous_status,
+                "new_status": item.new_status,
+                "created_at": item.created_at.isoformat() if item.created_at else None,
+            }
+            for item in records
+        ],
+        "meta": {"limit": limit, "offset": offset, "count": len(records)},
+    }
+
+
 @router.patch("/admin/{user_id}/review", dependencies=[Depends(require_admin)])
 def review_account(
     user_id: UUID,
@@ -250,7 +281,17 @@ def review_account(
     organization = db.get(Organization, user.organization_id)
     if organization is None or organization.status != "approved":
         raise HTTPException(status_code=409, detail="المؤسسة المرتبطة بالحساب ليست معتمدة")
+    previous_status = user.status
     user.status = payload.status
+    db.add(
+        AccountAuditLog(
+            account_id=user.id,
+            actor="admin",
+            action="account_review",
+            previous_status=previous_status,
+            new_status=payload.status,
+        )
+    )
     db.commit()
     return {
         "success": True,

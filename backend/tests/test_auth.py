@@ -163,3 +163,55 @@ def test_concurrent_duplicate_account_registration_returns_generic_failure(monke
         cleanup.query(Organization).filter(Organization.id == organization_id).delete()
         cleanup.commit()
         cleanup.close()
+
+
+
+def test_admin_account_review_writes_audit_record(monkeypatch):
+    from app.core.config import settings
+    from app.models.account_audit import AccountAuditLog
+
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"مؤسسة سجل تدقيق {uuid.uuid4().hex[:10]}",
+        organization_type="manufacturer",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(organization)
+    db.flush()
+    user = OrganizationUser(
+        organization_id=organization.id,
+        email=f"audit-{uuid.uuid4().hex[:8]}@example.dz",
+        password_hash="test-hash",
+        role="organization_admin",
+        status="pending",
+    )
+    db.add(user)
+    db.commit()
+    organization_id, user_id = organization.id, user.id
+    db.close()
+    try:
+        with TestClient(app) as client:
+            response = client.patch(
+                f"/api/v1/auth/admin/{user_id}/review",
+                headers={"X-Admin-Key": "test-admin-secret"},
+                json={"status": "approved"},
+            )
+            assert response.status_code == 200
+            audit = client.get(
+                "/api/v1/auth/admin/audit",
+                headers={"X-Admin-Key": "test-admin-secret"},
+            )
+            assert audit.status_code == 200
+            record = next(item for item in audit.json()["data"] if item["account_id"] == str(user_id))
+            assert record["previous_status"] == "pending"
+            assert record["new_status"] == "approved"
+            assert record["action"] == "account_review"
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(AccountAuditLog).filter(AccountAuditLog.account_id == user_id).delete()
+        cleanup.query(OrganizationUser).filter(OrganizationUser.id == user_id).delete()
+        cleanup.query(Organization).filter(Organization.id == organization_id).delete()
+        cleanup.commit()
+        cleanup.close()
