@@ -1,4 +1,4 @@
-import stat, tempfile, unittest, zipfile
+import re, stat, tempfile, unittest, zipfile
 from pathlib import Path
 from scripts.safe_extract_archive import safe_extract
 
@@ -61,8 +61,8 @@ class WorkflowPermissionTests(unittest.TestCase):
         self.assertNotIn("pull-requests: write", validate)
         self.assertIn("contents: write", propose)
         self.assertIn("pull-requests: write", propose)
-        self.assertIn("actions/upload-artifact@v4", validate)
-        self.assertIn("actions/download-artifact@v4", propose)
+        self.assertRegex(validate, r"actions/upload-artifact@[0-9a-f]{40}")
+        self.assertRegex(propose, r"actions/download-artifact@[0-9a-f]{40}")
         self.assertIn("git diff --cached --binary", validate)
         self.assertIn("git apply --index --binary", propose)
         self.assertNotIn("tar -xzf", propose)
