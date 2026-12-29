@@ -20,11 +20,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.create_foreign_key(
-        "account_audit_logs_account_id_fkey",
-        "account_audit_logs",
-        "organization_users",
-        ["account_id"],
-        ["id"],
-        ondelete="CASCADE",
+    # Audit records intentionally survive account deletion and may contain
+    # orphaned account IDs. NOT VALID restores FK enforcement for new writes
+    # without requiring old audit rows to reference a live account.
+    op.execute(
+        """
+        ALTER TABLE account_audit_logs
+        ADD CONSTRAINT account_audit_logs_account_id_fkey
+        FOREIGN KEY (account_id) REFERENCES organization_users (id)
+        ON DELETE CASCADE NOT VALID;
+        """
     )
