@@ -10,12 +10,20 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      base_sha: ${{ steps.base.outputs.sha }}
     steps:
       - name: Checkout main branch
         uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 1
+
+      - name: Record validated base commit
+        id: base
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Run archive safety tests
         shell: bash
@@ -27,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t ARCHIVES < <(find . -maxdepth 1 -type f -name "*.zip" -print)
+          mapfile -d "" -t ARCHIVES < <(find . -maxdepth 1 -type f -name "*.zip" -print0)
           if [ "${#ARCHIVES[@]}" -ne 1 ]; then
             echo "ERROR: Expected exactly one root-level ZIP archive; found ${#ARCHIVES[@]}."
             exit 1
@@ -37,7 +45,7 @@ jobs:
           python3 scripts/safe_extract_archive.py "${ARCHIVES[0]}" "$EXTRACT_DIR"
 
           SOURCE_DIR="$EXTRACT_DIR"
-          mapfile -t TOP_LEVEL < <(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -print)
+          mapfile -d "" -t TOP_LEVEL < <(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -print0)
           if [ "${#TOP_LEVEL[@]}" -eq 1 ] && [ -d "${TOP_LEVEL[0]}" ]; then
             SOURCE_DIR="${TOP_LEVEL[0]}"
           fi
@@ -55,6 +63,7 @@ jobs:
   propose:
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Write access is isolated from ZIP parsing and extraction.
     permissions:
       contents: write
@@ -63,7 +72,7 @@ jobs:
       - name: Checkout main branch
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ needs.validate.outputs.base_sha }}
           fetch-depth: 0
 
       - name: Download validated import payload
