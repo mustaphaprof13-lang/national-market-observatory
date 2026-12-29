@@ -21,6 +21,12 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: Run archive safety tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_safe_extract_archive.py'
+
       - name: Validate and extract project archive
         shell: bash
         run: |
