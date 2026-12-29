@@ -22,6 +22,7 @@ on:
       - ".gitignore"
       - ".dockerignore"
       - ".github/workflows/docker-image-check.yml"
+      - ".github/workflows/unpack-archive.yml"
 
 permissions:
   contents: read
