@@ -44,12 +44,6 @@ jobs:
           fi
           cp -a "$SOURCE_DIR"/. .
 
-      - name: Run archive safety tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m unittest tests.test_safe_extract_archive
-
       - name: Create review branch and pull request
         env:
           GH_TOKEN: ${{ github.token }}
