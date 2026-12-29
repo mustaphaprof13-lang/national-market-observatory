@@ -33,6 +33,23 @@ def _is_https_origin(value: str) -> bool:
         return False
 
 
+def _is_https_service_endpoint(value: str) -> bool:
+    """Accept an HTTPS service URL without embedded credentials or URL parameters."""
+    try:
+        parsed = urlsplit(value.strip())
+        return (
+            parsed.scheme == "https"
+            and bool(parsed.hostname)
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+            and (parsed.port is None or 1 <= parsed.port <= 65535)
+        )
+    except ValueError:
+        return False
+
+
 def validate_production_settings():
     """Fail closed when production is configured with insecure or local defaults."""
     if settings.app_env.lower() != "production":
@@ -54,6 +71,8 @@ def validate_production_settings():
         problems.append("CORS_ORIGINS must contain only exact HTTPS origins (no wildcard or paths)")
     if not all([settings.evidence_s3_bucket, settings.evidence_s3_access_key, settings.evidence_s3_secret_key]):
         problems.append("EVIDENCE_S3_BUCKET, EVIDENCE_S3_ACCESS_KEY and EVIDENCE_S3_SECRET_KEY are required")
+    if settings.evidence_s3_endpoint_url and not _is_https_service_endpoint(settings.evidence_s3_endpoint_url):
+        problems.append("EVIDENCE_S3_ENDPOINT_URL must use HTTPS and must not contain credentials, query or fragment")
     if not settings.evidence_clamav_host:
         problems.append("EVIDENCE_CLAMAV_HOST is required for malware scanning")
     if problems:
