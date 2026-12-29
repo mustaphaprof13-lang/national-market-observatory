@@ -108,6 +108,9 @@ def _verification_payload(batch: Batch, variant: ProductVariant, product: Produc
     for item in evidence_records:
         record = {
             "type": item.evidence_type,
+            # Verification may cover a metadata-only record; expose file presence
+            # explicitly so consumers never imply an attachment was reviewed.
+            "file_attached": bool(item.file_storage_key),
             "verified_at": item.created_at.isoformat() if item.created_at else None,
         }
         if item.source_organization_id:
