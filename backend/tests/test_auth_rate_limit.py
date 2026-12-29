@@ -36,6 +36,10 @@ def _test_app(**middleware_options):
     def submit_organization():
         return {"ok": True}
 
+    @test_app.post("/api/v1/batches/{batch_id}/evidence/me/upload")
+    def upload_evidence(batch_id: str):
+        return {"ok": True}
+
     return test_app
 
 
@@ -83,6 +87,18 @@ def test_public_organization_submission_returns_429_after_configured_limit():
         first = client.post("/api/v1/organizations")
         second = client.post("/api/v1/organizations")
         third = client.post("/api/v1/organizations")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 429
+    assert int(third.headers["Retry-After"]) >= 1
+
+
+def test_evidence_upload_limit_is_shared_across_batch_ids():
+    with TestClient(_test_app()) as client:
+        first = client.post("/api/v1/batches/11111111-1111-4111-8111-111111111111/evidence/me/upload")
+        second = client.post("/api/v1/batches/22222222-2222-4222-8222-222222222222/evidence/me/upload")
+        third = client.post("/api/v1/batches/33333333-3333-4333-8333-333333333333/evidence/me/upload")
 
     assert first.status_code == 200
     assert second.status_code == 200
