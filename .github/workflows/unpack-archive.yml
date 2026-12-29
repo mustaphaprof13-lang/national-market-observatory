@@ -1,4 +1,3 @@
-
 name: Unpack project archive
 
 on:
@@ -6,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   GIT_DEFAULT_HASH: sha256
@@ -21,47 +21,50 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Extract project archive
+      - name: Run archive safety tests
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_safe_extract_archive.py'
 
-          ARCHIVE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
-
-          if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: No ZIP archive found."
-            exit 1
-          fi
-
-          TEMP_DIR=$(mktemp -d)
-          unzip -q "$ARCHIVE" -d "$TEMP_DIR"
-
-          SOURCE_DIR="$TEMP_DIR"
-
-          if [ "$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]; then
-            ITEM=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1)
-
-            if [ -d "$ITEM" ]; then
-              SOURCE_DIR="$ITEM"
-            fi
-          fi
-
-          cp -a "$SOURCE_DIR"/. .
-          rm -rf "$TEMP_DIR"
-
-      - name: Commit and push extracted files
+      - name: Validate and extract project archive
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          ARCHIVE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
+          if [ -z "$ARCHIVE" ]; then echo "ERROR: No root-level ZIP archive found."; exit 1; fi
+          COUNT=$(find . -maxdepth 1 -type f -name "*.zip" | wc -l)
+          if [ "$COUNT" -ne 1 ]; then echo "ERROR: Expected exactly one root-level ZIP archive."; exit 1; fi
+          EXTRACT_DIR="$RUNNER_TEMP/validated-archive"
+          python3 scripts/safe_extract_archive.py "$ARCHIVE" "$EXTRACT_DIR"
+          SOURCE_DIR="$EXTRACT_DIR"
+          TOP_LEVEL_COUNT=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$TOP_LEVEL_COUNT" -eq 1 ] && [ -d "$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)" ]; then
+            SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)"
+          fi
+          cp -a "$SOURCE_DIR"/. .
 
+      - name: Create review branch and pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -A
+          git add -A -- . ':!*.zip'
 
           if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git commit -m "Extract project starter files"
-            git push origin HEAD:main
+            echo "No extracted changes to propose."
+            exit 0
           fi
+
+          BRANCH="archive-import/${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          git commit -m "Import validated project archive"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Import validated project archive" \
+            --body "Automated archive import. Review all changed files before merging. The archive was checked for unsafe paths, symlinks, special files, duplicate paths, and excessive expansion. This workflow does not push directly to main."

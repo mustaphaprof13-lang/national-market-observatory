@@ -14,6 +14,8 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "scripts/**"
+      - "tests/**"
       - ".github/workflows/backend-tests.yml"
 
 permissions:
@@ -54,6 +56,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Test ZIP archive validation
+        working-directory: source
+        run: python -m unittest discover -s tests -p 'test_safe_extract_archive.py'
 
       - name: Install dependencies
         working-directory: source/backend
