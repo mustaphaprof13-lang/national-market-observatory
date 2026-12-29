@@ -34,9 +34,13 @@ class SafeArchiveTests(unittest.TestCase):
 class WorkflowPermissionTests(unittest.TestCase):
     def test_archive_parsing_has_read_only_repository_permissions(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/unpack-archive.yml").read_text()
-        self.assertIn("permissions:\\n  contents: read", workflow)
-        validate = workflow.split("  validate:\\n", 1)[1].split("\\n  propose:\\n", 1)[0]
-        propose = workflow.split("  propose:\\n", 1)[1]
+        lines = workflow.splitlines()
+        global_permissions = lines.index("permissions:")
+        self.assertEqual(lines[global_permissions + 1].strip(), "contents: read")
+        validate_start = workflow.index("  validate:")
+        propose_start = workflow.index("  propose:")
+        validate = workflow[validate_start:propose_start]
+        propose = workflow[propose_start:]
         self.assertNotIn("contents: write", validate)
         self.assertNotIn("pull-requests: write", validate)
         self.assertIn("contents: write", propose)
