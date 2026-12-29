@@ -1,4 +1,3 @@
-
 name: Unpack project archive
 
 on:
@@ -6,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 env:
   GIT_DEFAULT_HASH: sha256
@@ -21,47 +21,110 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Extract project archive
+      - name: Validate and extract project archive
         shell: bash
         run: |
           set -euo pipefail
+          python3 <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+          import stat
+          import tempfile
 
-          ARCHIVE=$(find . -maxdepth 1 -type f -name "*.zip" | head -n 1)
+          archives = sorted(Path(".").glob("*.zip"))
+          if len(archives) != 1:
+              raise SystemExit(f"Expected exactly one root-level ZIP archive; found {len(archives)}")
 
-          if [ -z "$ARCHIVE" ]; then
-            echo "ERROR: No ZIP archive found."
-            exit 1
-          fi
+          archive = archives[0]
+          max_entries = 10000
+          max_total_size = 500 * 1024 * 1024
+          max_file_size = 100 * 1024 * 1024
+          max_ratio = 200
+          seen = set()
+          total_size = 0
 
-          TEMP_DIR=$(mktemp -d)
-          unzip -q "$ARCHIVE" -d "$TEMP_DIR"
+          with tempfile.TemporaryDirectory(prefix="validated-archive-") as temp:
+              extraction_root = Path(temp).resolve()
+              with ZipFile(archive) as bundle:
+                  entries = bundle.infolist()
+                  if len(entries) > max_entries:
+                      raise SystemExit("Archive contains too many entries")
 
-          SOURCE_DIR="$TEMP_DIR"
+                  validated = []
+                  for info in entries:
+                      name = info.filename
+                      if not name or "\\\\" in name:
+                          raise SystemExit(f"Unsafe archive path: {name!r}")
+                      path = PurePosixPath(name)
+                      if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+                          raise SystemExit(f"Unsafe archive path: {name!r}")
+                      if any(part.lower() == ".git" for part in path.parts):
+                          raise SystemExit("Archive must not contain Git metadata (.git)")
+                      if path.parts and ":" in path.parts[0]:
+                          raise SystemExit(f"Drive-qualified archive path rejected: {name!r}")
 
-          if [ "$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -eq 1 ]; then
-            ITEM=$(find "$TEMP_DIR" -mindepth 1 -maxdepth 1)
+                      normalized = path.as_posix().rstrip("/")
+                      folded = normalized.casefold()
+                      if folded in seen:
+                          raise SystemExit(f"Duplicate or case-colliding archive path: {name!r}")
+                      seen.add(folded)
 
-            if [ -d "$ITEM" ]; then
-              SOURCE_DIR="$ITEM"
-            fi
-          fi
+                      mode = (info.external_attr >> 16) & 0xFFFF
+                      file_type = stat.S_IFMT(mode)
+                      if stat.S_ISLNK(mode) or file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                          raise SystemExit(f"Special files and symlinks are not allowed: {name!r}")
+                      if info.file_size > max_file_size:
+                          raise SystemExit(f"Archive entry exceeds size limit: {name!r}")
+                      total_size += info.file_size
+                      if total_size > max_total_size:
+                          raise SystemExit("Archive exceeds total uncompressed size limit")
+                      if info.file_size and info.file_size / max(info.compress_size, 1) > max_ratio:
+                          raise SystemExit(f"Suspicious compression ratio: {name!r}")
+                      validated.append((info, path))
 
-          cp -a "$SOURCE_DIR"/. .
-          rm -rf "$TEMP_DIR"
+                  for info, path in validated:
+                      destination = (extraction_root / Path(*path.parts)).resolve()
+                      if extraction_root not in destination.parents and destination != extraction_root:
+                          raise SystemExit(f"Archive path escapes extraction directory: {info.filename!r}")
+                      if info.is_dir():
+                          destination.mkdir(parents=True, exist_ok=True)
+                      else:
+                          destination.parent.mkdir(parents=True, exist_ok=True)
+                          with bundle.open(info) as source, destination.open("xb") as target:
+                              shutil.copyfileobj(source, target)
 
-      - name: Commit and push extracted files
+              top_level = list(extraction_root.iterdir())
+              source_root = top_level[0] if len(top_level) == 1 and top_level[0].is_dir() else extraction_root
+              for item in source_root.iterdir():
+                  destination = Path.cwd() / item.name
+                  if item.is_dir():
+                      shutil.copytree(item, destination, dirs_exist_ok=True)
+                  else:
+                      shutil.copy2(item, destination)
+          PY
+
+      - name: Create review branch and pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -A
+          git add -A -- . ':!*.zip'
 
           if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git commit -m "Extract project starter files"
-            git push origin HEAD:main
+            echo "No extracted changes to propose."
+            exit 0
           fi
+
+          BRANCH="archive-import/${GITHUB_RUN_ID}"
+          git switch -c "$BRANCH"
+          git commit -m "Import validated project archive"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Import validated project archive" \
+            --body "Automated archive import. Review all changed files before merging. The archive was checked for unsafe paths, symlinks, special files, duplicate paths, and excessive expansion. This workflow does not push directly to main."
