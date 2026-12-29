@@ -3,23 +3,19 @@ name: Unpack project archive
 on:
   workflow_dispatch:
 
+# Archive parsing runs with read-only repository permissions.
 permissions:
-  contents: write
-  pull-requests: write
-
-env:
-  GIT_DEFAULT_HASH: sha256
+  contents: read
 
 jobs:
-  unpack:
+  validate:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout main branch
         uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Run archive safety tests
         shell: bash
@@ -27,29 +23,63 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s tests -p 'test_safe_extract_archive.py'
 
-      - name: Validate and extract project archive
+      - name: Validate and package project archive
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
-          if [ -z "$ARCHIVE" ]; then echo "ERROR: No root-level ZIP archive found."; exit 1; fi
-          COUNT=$(find . -maxdepth 1 -type f -name "*.zip" | wc -l)
-          if [ "$COUNT" -ne 1 ]; then echo "ERROR: Expected exactly one root-level ZIP archive."; exit 1; fi
-          EXTRACT_DIR="$RUNNER_TEMP/validated-archive"
-          python3 scripts/safe_extract_archive.py "$ARCHIVE" "$EXTRACT_DIR"
-          SOURCE_DIR="$EXTRACT_DIR"
-          TOP_LEVEL_COUNT=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 | wc -l)
-          if [ "$TOP_LEVEL_COUNT" -eq 1 ] && [ -d "$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)" ]; then
-            SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)"
+          mapfile -t ARCHIVES < <(find . -maxdepth 1 -type f -name "*.zip" -print)
+          if [ "${#ARCHIVES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one root-level ZIP archive; found ${#ARCHIVES[@]}."
+            exit 1
           fi
-          cp -a "$SOURCE_DIR"/. .
 
-      - name: Create review branch and pull request
+          EXTRACT_DIR="$RUNNER_TEMP/validated-archive"
+          python3 scripts/safe_extract_archive.py "${ARCHIVES[0]}" "$EXTRACT_DIR"
+
+          SOURCE_DIR="$EXTRACT_DIR"
+          mapfile -t TOP_LEVEL < <(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 -print)
+          if [ "${#TOP_LEVEL[@]}" -eq 1 ] && [ -d "${TOP_LEVEL[0]}" ]; then
+            SOURCE_DIR="${TOP_LEVEL[0]}"
+          fi
+
+          tar -czf "$RUNNER_TEMP/validated-import.tar.gz" -C "$SOURCE_DIR" .
+
+      - name: Upload validated import payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-import
+          path: ${{ runner.temp }}/validated-import.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  propose:
+    needs: validate
+    runs-on: ubuntu-latest
+    # Write access is isolated from ZIP parsing and extraction.
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download validated import payload
+        uses: actions/download-artifact@v4
+        with:
+          name: validated-import
+          path: ${{ runner.temp }}/validated-import
+
+      - name: Apply payload and create review pull request
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/validated-import/validated-import.tar.gz" -C .
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A -- . ':!*.zip'
@@ -67,4 +97,4 @@ jobs:
             --base main \
             --head "$BRANCH" \
             --title "Import validated project archive" \
-            --body "Automated archive import. Review all changed files before merging. The archive was checked for unsafe paths, symlinks, special files, duplicate paths, and excessive expansion. This workflow does not push directly to main."
+            --body "Automated archive import. ZIP parsing and extraction ran in a separate read-only job. Review all changed files before merging; this workflow does not push directly to main."
