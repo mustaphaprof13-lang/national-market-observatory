@@ -47,5 +47,8 @@ class WorkflowPermissionTests(unittest.TestCase):
         self.assertIn("pull-requests: write", propose)
         self.assertIn("actions/upload-artifact@v4", validate)
         self.assertIn("actions/download-artifact@v4", propose)
+        self.assertIn("git diff --cached --binary", validate)
+        self.assertIn("git apply --index --binary", propose)
+        self.assertNotIn("tar -xzf", propose)
 
 if __name__=="__main__": unittest.main()

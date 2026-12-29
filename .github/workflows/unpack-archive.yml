@@ -3,7 +3,7 @@ name: Unpack project archive
 on:
   workflow_dispatch:
 
-# Archive parsing runs with read-only repository permissions.
+# ZIP parsing and patch generation run with read-only repository permissions.
 permissions:
   contents: read
 
@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       base_sha: ${{ steps.base.outputs.sha }}
+      changed: ${{ steps.patch.outputs.changed }}
     steps:
       - name: Checkout main branch
         uses: actions/checkout@v4
@@ -31,13 +32,20 @@ jobs:
           set -euo pipefail
           python3 -m unittest discover -s tests -p 'test_safe_extract_archive.py'
 
-      - name: Validate and package project archive
+      - name: Validate archive and generate Git patch
+        id: patch
         shell: bash
         run: |
           set -euo pipefail
           mapfile -d "" -t ARCHIVES < <(find . -maxdepth 1 -type f -name "*.zip" -print0)
           if [ "${#ARCHIVES[@]}" -ne 1 ]; then
             echo "ERROR: Expected exactly one root-level ZIP archive; found ${#ARCHIVES[@]}."
+            exit 1
+          fi
+
+          # Do not overlay an archive onto a checkout containing symlinks.
+          if find . -path ./.git -prune -o -type l -print -quit | grep -q .; then
+            echo "ERROR: Refusing archive import into a repository containing symlinks."
             exit 1
           fi
 
@@ -50,54 +58,60 @@ jobs:
             SOURCE_DIR="${TOP_LEVEL[0]}"
           fi
 
-          tar -czf "$RUNNER_TEMP/validated-import.tar.gz" -C "$SOURCE_DIR" .
+          # Any archive-controlled copy happens in this read-only job.
+          cp -a "$SOURCE_DIR"/. .
+          git add -A -- . ':!*.zip'
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No extracted changes to propose."
+            exit 0
+          fi
 
-      - name: Upload validated import payload
+          git diff --cached --binary > "$RUNNER_TEMP/validated-import.patch"
+          test -s "$RUNNER_TEMP/validated-import.patch"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload validated Git patch
+        if: steps.patch.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: validated-import
-          path: ${{ runner.temp }}/validated-import.tar.gz
+          name: validated-import-patch
+          path: ${{ runner.temp }}/validated-import.patch
           if-no-files-found: error
           retention-days: 1
 
   propose:
     needs: validate
+    if: needs.validate.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Write access is isolated from ZIP parsing and extraction.
+    # Write access is isolated from ZIP parsing, extraction, and patch generation.
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Checkout main branch
+      - name: Checkout the exact validated base commit
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.validate.outputs.base_sha }}
           fetch-depth: 0
 
-      - name: Download validated import payload
+      - name: Download validated Git patch
         uses: actions/download-artifact@v4
         with:
-          name: validated-import
+          name: validated-import-patch
           path: ${{ runner.temp }}/validated-import
 
-      - name: Apply payload and create review pull request
+      - name: Apply patch and create review pull request
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tar -xzf "$RUNNER_TEMP/validated-import/validated-import.tar.gz" -C .
+          git apply --index --binary "$RUNNER_TEMP/validated-import/validated-import.patch"
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- . ':!*.zip'
-
-          if git diff --cached --quiet; then
-            echo "No extracted changes to propose."
-            exit 0
-          fi
-
           BRANCH="archive-import/${GITHUB_RUN_ID}"
           git switch -c "$BRANCH"
           git commit -m "Import validated project archive"
@@ -106,4 +120,4 @@ jobs:
             --base main \
             --head "$BRANCH" \
             --title "Import validated project archive" \
-            --body "Automated archive import. ZIP parsing and extraction ran in a separate read-only job. Review all changed files before merging; this workflow does not push directly to main."
+            --body "Automated archive import. ZIP parsing, extraction, and Git patch generation ran in a separate read-only job. Review all changed files before merging; this workflow does not push directly to main."
