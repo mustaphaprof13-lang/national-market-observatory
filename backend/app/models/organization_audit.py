@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -12,9 +12,8 @@ class OrganizationAuditLog(Base):
     __tablename__ = "organization_audit_logs"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    # Preserve historical organization IDs even if the source organization is deleted.
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     actor: Mapped[str] = mapped_column(String(80), nullable=False, default="admin")
     action: Mapped[str] = mapped_column(String(40), nullable=False)
     previous_status: Mapped[str] = mapped_column(String(30), nullable=False)
