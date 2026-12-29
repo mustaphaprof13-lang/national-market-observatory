@@ -23,6 +23,9 @@ def put_private_object(key: str, content: bytes, content_type: str) -> None:
             Key=key,
             Body=content,
             ContentType=content_type,
+            # Explicitly request S3-managed AES-256 encryption for every evidence object.
+            # Providers that cannot honor this must fail the upload rather than store plaintext.
+            ServerSideEncryption="AES256",
         )
     except (BotoCoreError, ClientError) as exc:
         raise RuntimeError("Private evidence upload failed") from exc
