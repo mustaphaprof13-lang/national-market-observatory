@@ -157,3 +157,47 @@ exit 91
     assert identity.stat().st_mode & 0o777 == 0o644
     assert "Docker must not be used" not in result.stderr
     assert "age must not decrypt" not in result.stderr
+
+
+
+def test_failed_backup_removes_partial_encrypted_output(tmp_path):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    _executable(
+        fake_bin / "docker",
+        """#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == "compose version" ]]; then exit 0; fi
+if [[ "$*" == *pg_dump* ]]; then
+  printf 'PARTIAL-POSTGRES-ARCHIVE'
+  exit 7
+fi
+echo "Unexpected fake docker invocation: $*" >&2
+exit 90
+""",
+    )
+    _executable(
+        fake_bin / "age",
+        """#!/usr/bin/env bash
+set -euo pipefail
+shift 2
+printf 'AGE-TEST:'
+cat
+""",
+    )
+    backup_dir = tmp_path / "backups"
+    result = subprocess.run(
+        ["bash", str(BACKUP_SCRIPT)],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+            "BACKUP_AGE_RECIPIENT": "age1testrecipient",
+            "BACKUP_DIR": str(backup_dir),
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert list(backup_dir.glob("*.dump.age")) == []
