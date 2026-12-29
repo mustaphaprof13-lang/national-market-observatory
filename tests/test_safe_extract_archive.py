@@ -30,4 +30,18 @@ class SafeArchiveTests(unittest.TestCase):
     def test_compression_ratio(self):
         with zipfile.ZipFile(self.archive,"w",compression=zipfile.ZIP_DEFLATED) as z: z.writestr("zeros",b"0"*(2*1024*1024))
         self.reject()
+
+class WorkflowPermissionTests(unittest.TestCase):
+    def test_archive_parsing_has_read_only_repository_permissions(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/unpack-archive.yml").read_text()
+        self.assertIn("permissions:\\n  contents: read", workflow)
+        validate = workflow.split("  validate:\\n", 1)[1].split("\\n  propose:\\n", 1)[0]
+        propose = workflow.split("  propose:\\n", 1)[1]
+        self.assertNotIn("contents: write", validate)
+        self.assertNotIn("pull-requests: write", validate)
+        self.assertIn("contents: write", propose)
+        self.assertIn("pull-requests: write", propose)
+        self.assertIn("actions/upload-artifact@v4", validate)
+        self.assertIn("actions/download-artifact@v4", propose)
+
 if __name__=="__main__": unittest.main()
