@@ -42,7 +42,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Recreate the former cascading constraints only if they are absent.
+    # Historical audit rows may intentionally reference deleted entities.
+    # NOT VALID restores the old FK behavior for new writes without making
+    # rollback fail because of existing orphaned history rows.
     op.execute(
         """
         DO $$
@@ -55,7 +57,7 @@ def downgrade() -> None:
                 ALTER TABLE organization_audit_logs
                 ADD CONSTRAINT organization_audit_logs_organization_id_fkey
                 FOREIGN KEY (organization_id) REFERENCES organizations (id)
-                ON DELETE CASCADE;
+                ON DELETE CASCADE NOT VALID;
             END IF;
             IF NOT EXISTS (
                 SELECT 1 FROM pg_constraint
@@ -65,7 +67,7 @@ def downgrade() -> None:
                 ALTER TABLE product_audit_logs
                 ADD CONSTRAINT product_audit_logs_product_id_fkey
                 FOREIGN KEY (product_id) REFERENCES products (id)
-                ON DELETE CASCADE;
+                ON DELETE CASCADE NOT VALID;
             END IF;
         END
         $$;
