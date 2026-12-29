@@ -117,6 +117,23 @@ esac
 
 
 def test_restore_requires_explicit_confirmation_before_stopping_api(tmp_path):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    _executable(
+        fake_bin / "docker",
+        """#!/usr/bin/env bash
+if [[ "$*" == "compose version" ]]; then exit 0; fi
+echo "Docker must not be used before explicit restore confirmation" >&2
+exit 90
+""",
+    )
+    _executable(
+        fake_bin / "age",
+        """#!/usr/bin/env bash
+echo "age must not decrypt before explicit restore confirmation" >&2
+exit 91
+""",
+    )
     identity = tmp_path / "identity.txt"
     identity.write_text("AGE-SECRET-KEY-TEST")
     backup = tmp_path / "backup.dump.age"
@@ -124,10 +141,17 @@ def test_restore_requires_explicit_confirmation_before_stopping_api(tmp_path):
     result = subprocess.run(
         ["bash", str(RESTORE_SCRIPT), str(backup)],
         cwd=ROOT,
-        env={**os.environ, "AGE_IDENTITY_FILE": str(identity), "CONFIRM_DATABASE_RESTORE": "NO"},
+        env={
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+            "AGE_IDENTITY_FILE": str(identity),
+            "CONFIRM_DATABASE_RESTORE": "NO",
+        },
         text=True,
         capture_output=True,
         check=False,
     )
     assert result.returncode == 2
     assert "CONFIRM_DATABASE_RESTORE=YES" in result.stderr
+    assert "Docker must not be used" not in result.stderr
+    assert "age must not decrypt" not in result.stderr
