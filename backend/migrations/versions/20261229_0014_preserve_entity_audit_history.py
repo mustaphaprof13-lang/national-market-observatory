@@ -12,32 +12,62 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.drop_constraint(
-        "organization_audit_logs_organization_id_fkey",
-        "organization_audit_logs",
-        type_="foreignkey",
-    )
-    op.drop_constraint(
-        "product_audit_logs_product_id_fkey",
-        "product_audit_logs",
-        type_="foreignkey",
+    # Initial-schema bootstraps may already reflect the updated models, so
+    # these constraints are absent on a clean database. Existing databases
+    # created before the model change still need them dropped.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'organization_audit_logs_organization_id_fkey'
+                  AND conrelid = 'organization_audit_logs'::regclass
+            ) THEN
+                ALTER TABLE organization_audit_logs
+                DROP CONSTRAINT organization_audit_logs_organization_id_fkey;
+            END IF;
+            IF EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'product_audit_logs_product_id_fkey'
+                  AND conrelid = 'product_audit_logs'::regclass
+            ) THEN
+                ALTER TABLE product_audit_logs
+                DROP CONSTRAINT product_audit_logs_product_id_fkey;
+            END IF;
+        END
+        $$;
+        """
     )
 
 
 def downgrade() -> None:
-    op.create_foreign_key(
-        "organization_audit_logs_organization_id_fkey",
-        "organization_audit_logs",
-        "organizations",
-        ["organization_id"],
-        ["id"],
-        ondelete="CASCADE",
-    )
-    op.create_foreign_key(
-        "product_audit_logs_product_id_fkey",
-        "product_audit_logs",
-        "products",
-        ["product_id"],
-        ["id"],
-        ondelete="CASCADE",
+    # Recreate the former cascading constraints only if they are absent.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'organization_audit_logs_organization_id_fkey'
+                  AND conrelid = 'organization_audit_logs'::regclass
+            ) THEN
+                ALTER TABLE organization_audit_logs
+                ADD CONSTRAINT organization_audit_logs_organization_id_fkey
+                FOREIGN KEY (organization_id) REFERENCES organizations (id)
+                ON DELETE CASCADE;
+            END IF;
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'product_audit_logs_product_id_fkey'
+                  AND conrelid = 'product_audit_logs'::regclass
+            ) THEN
+                ALTER TABLE product_audit_logs
+                ADD CONSTRAINT product_audit_logs_product_id_fkey
+                FOREIGN KEY (product_id) REFERENCES products (id)
+                ON DELETE CASCADE;
+            END IF;
+        END
+        $$;
+        """
     )
