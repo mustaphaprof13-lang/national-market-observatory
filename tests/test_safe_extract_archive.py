@@ -27,6 +27,22 @@ class SafeArchiveTests(unittest.TestCase):
     def test_file_directory_conflict(self): self.write([("node",b"x",None),("node/child",b"y",None)]); self.reject()
     def test_symlink(self): self.write([("link",b"target",stat.S_IFLNK|0o777)]); self.reject()
     def test_drive_path(self): self.write([("C:/escape",b"x",None)]); self.reject()
+    def test_duplicate_path(self): self.write([("same.txt",b"a",None),("same.txt",b"b",None)]); self.reject()
+    def test_duplicate_directory_entry(self): self.write([("folder/",b"",stat.S_IFDIR|0o755),("folder/",b"",stat.S_IFDIR|0o755)]); self.reject()
+    def test_unicode_normalization_collision(self): self.write([("caf\u00e9.txt",b"a",None),("cafe\u0301.txt",b"b",None)]); self.reject()
+    def test_file_then_directory_conflict(self): self.write([("node/child",b"y",None),("node",b"x",None)]); self.reject()
+    def test_dot_component(self): self.write([("folder/./file",b"x",None)]); self.reject()
+    def test_empty_component(self): self.write([("folder//file",b"x",None)]); self.reject()
+    def test_alternate_stream_path(self): self.write([("file.txt:payload",b"x",None)]); self.reject()
+    def test_destination_must_be_empty(self):
+        self.write([("safe.txt",b"ok",None)])
+        self.out.mkdir(); (self.out/"existing").write_text("keep")
+        self.reject()
+        self.assertEqual((self.out/"existing").read_text(),"keep")
+    def test_nested_file_without_explicit_directory(self):
+        self.write([("project/docs/readme.txt",b"ok",None)])
+        safe_extract(self.archive,self.out)
+        self.assertEqual((self.out/"project/docs/readme.txt").read_text(),"ok")
     def test_compression_ratio(self):
         with zipfile.ZipFile(self.archive,"w",compression=zipfile.ZIP_DEFLATED) as z: z.writestr("zeros",b"0"*(2*1024*1024))
         self.reject()
