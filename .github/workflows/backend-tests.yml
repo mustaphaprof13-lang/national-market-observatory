@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "scripts/**"
+      - "docker-compose.yml"
+      - ".gitignore"
+      - ".dockerignore"
       - ".github/workflows/backend-tests.yml"
   pull_request:
     branches: [main]
