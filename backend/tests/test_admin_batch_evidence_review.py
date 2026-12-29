@@ -43,6 +43,8 @@ def test_admin_batch_and_evidence_review_audit_and_visibility(monkeypatch):
             verified_evidence = public_record.json()["data"]["verified_evidence"]
             assert len(verified_evidence) == 1
             assert verified_evidence[0]["file_attached"] is False
+            assert verified_evidence[0]["issuer"] == f"مؤسسة مراجعة {suffix}"
+            assert "accreditation_number" not in verified_evidence[0]
     finally:
         db = SessionLocal()
         db.query(BatchAuditLog).filter(BatchAuditLog.batch_id == bid).delete(synchronize_session=False)
