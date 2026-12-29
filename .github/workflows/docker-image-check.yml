@@ -8,6 +8,7 @@ on:
       - "fly.toml"
       - "docker-compose.yml"
       - "scripts/**"
+      - "tests/**"
       - ".gitignore"
       - ".dockerignore"
       - ".github/workflows/docker-image-check.yml"
