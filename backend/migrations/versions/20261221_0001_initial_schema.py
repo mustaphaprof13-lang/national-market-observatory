@@ -22,4 +22,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    Base.metadata.drop_all(bind=op.get_bind(), checkfirst=True)
+    # Audit history tables may intentionally retain identifiers without
+    # cascading FKs, or have their former FKs restored by earlier downgrades.
+    # Drop these dependent tables first so a full rollback works in either case.
+    bind = op.get_bind()
+    for table_name in (
+        "product_audit_logs",
+        "organization_audit_logs",
+        "account_audit_logs",
+    ):
+        op.execute(f'DROP TABLE IF EXISTS "{table_name}" CASCADE')
+    Base.metadata.drop_all(bind=bind, checkfirst=True)
