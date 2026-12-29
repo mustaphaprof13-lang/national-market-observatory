@@ -38,7 +38,13 @@ def test_admin_batch_and_evidence_review_audit_and_visibility(monkeypatch):
             assert audit.status_code == 200
             assert {x["action"] for x in audit.json()["data"]} >= {"admin_batch_review", "admin_evidence_review"}
             assert client.patch(f"/api/v1/admin/reviews/batches/{bid}", json={"status":"registered"}, headers=headers).status_code == 404
-            assert client.get(f"/api/v1/batches/{bid}/verification").status_code == 200
+            public_record = client.get(f"/api/v1/batches/{bid}/verification")
+            assert public_record.status_code == 200
+            verified_evidence = public_record.json()["data"]["verified_evidence"]
+            assert len(verified_evidence) == 1
+            assert verified_evidence[0]["file_attached"] is False
+            assert verified_evidence[0]["issuer"] == f"مؤسسة مراجعة {suffix}"
+            assert "accreditation_number" not in verified_evidence[0]
     finally:
         db = SessionLocal()
         db.query(BatchAuditLog).filter(BatchAuditLog.batch_id == bid).delete(synchronize_session=False)

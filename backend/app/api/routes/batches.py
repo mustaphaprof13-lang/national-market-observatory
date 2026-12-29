@@ -108,23 +108,32 @@ def _verification_payload(batch: Batch, variant: ProductVariant, product: Produc
     for item in evidence_records:
         record = {
             "type": item.evidence_type,
+            # Verification may cover a metadata-only record; expose file presence
+            # explicitly so consumers never imply an attachment was reviewed.
+            "file_attached": bool(item.file_storage_key),
             "verified_at": item.created_at.isoformat() if item.created_at else None,
         }
         if item.source_organization_id:
             issuer = db.get(Organization, item.source_organization_id)
-            accreditation = db.scalar(
-                select(LaboratoryAccreditation).where(
-                    LaboratoryAccreditation.organization_id == item.source_organization_id,
-                    LaboratoryAccreditation.status == "verified",
-                    LaboratoryAccreditation.expiry_date >= date.today(),
-                ).order_by(LaboratoryAccreditation.expiry_date.desc())
-            )
-            if issuer is None or issuer.status != "approved" or accreditation is None:
+            if issuer is None or issuer.status != "approved":
                 continue
             record["issuer"] = issuer.trade_name or issuer.legal_name
-            record["accreditation_number"] = accreditation.accreditation_number
-            record["accreditation_body"] = accreditation.accreditation_body
-            record["accreditation_scope"] = accreditation.scope
+            # Only laboratory reports require a current laboratory accreditation.
+            # Manufacturer-issued certificates and other evidence types must not
+            # disappear merely because their issuer is not a laboratory.
+            if item.evidence_type == "lab_report":
+                accreditation = db.scalar(
+                    select(LaboratoryAccreditation).where(
+                        LaboratoryAccreditation.organization_id == item.source_organization_id,
+                        LaboratoryAccreditation.status == "verified",
+                        LaboratoryAccreditation.expiry_date >= date.today(),
+                    ).order_by(LaboratoryAccreditation.expiry_date.desc())
+                )
+                if accreditation is None or issuer.organization_type != "laboratory":
+                    continue
+                record["accreditation_number"] = accreditation.accreditation_number
+                record["accreditation_body"] = accreditation.accreditation_body
+                record["accreditation_scope"] = accreditation.scope
         public_evidence.append(record)
 
     return {
