@@ -50,8 +50,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y age
-          age-keygen -o "$RUNNER_TEMP/backup-age-identity" 2> "$RUNNER_TEMP/age-keygen.log"
-          recipient="$(sed -n 's/^# public key: //p' "$RUNNER_TEMP/age-keygen.log")"
+          age-keygen -o "$RUNNER_TEMP/backup-age-identity"
+          recipient="$(sed -n 's/^# public key: //p' "$RUNNER_TEMP/backup-age-identity")"
           test -n "$recipient"
           printf 'nmo-backup-encryption-ci-check' > "$RUNNER_TEMP/plaintext"
           age -r "$recipient" "$RUNNER_TEMP/plaintext" > "$RUNNER_TEMP/encrypted.age"
