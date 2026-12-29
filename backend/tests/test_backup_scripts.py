@@ -84,7 +84,7 @@ esac
         }
     )
     Path(env["AGE_IDENTITY_FILE"]).write_text("AGE-SECRET-KEY-TEST")
-    Path(env["AGE_IDENTITY_FILE"]).chmod(0o600)
+    Path(env["AGE_IDENTITY_FILE"]).chmod(0o644)
 
     backup = subprocess.run(
         ["bash", str(BACKUP_SCRIPT)],
@@ -110,6 +110,7 @@ esac
     )
     assert restore.returncode == 0, restore.stderr
     assert capture.read_bytes() == b"CUSTOM-POSTGRES-ARCHIVE"
+    assert Path(env["AGE_IDENTITY_FILE"]).stat().st_mode & 0o777 == 0o600
     assert (tmp_path / "docker.log").read_text().splitlines() == [
         "compose stop api",
         "compose start api",
