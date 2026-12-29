@@ -18,5 +18,9 @@ htmlcov/
 .DS_Store
 
 # Local database backups (sensitive)
+*.dump.age
+*.age
+age-identity*
+
 /backups/
 *.dump
