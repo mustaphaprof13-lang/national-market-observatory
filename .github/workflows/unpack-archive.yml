@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download validated Git patch
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: validated-import-patch
           path: ${{ runner.temp }}/validated-import
