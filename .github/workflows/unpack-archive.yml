@@ -25,86 +25,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 <<'PY'
-          from pathlib import Path, PurePosixPath
-          from zipfile import ZipFile
-          import shutil
-          import stat
-          import tempfile
+          ARCHIVE=$(find . -maxdepth 1 -type f -name "*.zip" -print -quit)
+          if [ -z "$ARCHIVE" ]; then echo "ERROR: No root-level ZIP archive found."; exit 1; fi
+          COUNT=$(find . -maxdepth 1 -type f -name "*.zip" | wc -l)
+          if [ "$COUNT" -ne 1 ]; then echo "ERROR: Expected exactly one root-level ZIP archive."; exit 1; fi
+          EXTRACT_DIR="$RUNNER_TEMP/validated-archive"
+          python3 scripts/safe_extract_archive.py "$ARCHIVE" "$EXTRACT_DIR"
+          SOURCE_DIR="$EXTRACT_DIR"
+          TOP_LEVEL_COUNT=$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1 | wc -l)
+          if [ "$TOP_LEVEL_COUNT" -eq 1 ] && [ -d "$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)" ]; then
+            SOURCE_DIR="$(find "$EXTRACT_DIR" -mindepth 1 -maxdepth 1)"
+          fi
+          cp -a "$SOURCE_DIR"/. .
 
-          archives = sorted(Path(".").glob("*.zip"))
-          if len(archives) != 1:
-              raise SystemExit(f"Expected exactly one root-level ZIP archive; found {len(archives)}")
-
-          archive = archives[0]
-          max_entries = 10000
-          max_total_size = 500 * 1024 * 1024
-          max_file_size = 100 * 1024 * 1024
-          max_ratio = 200
-          seen = set()
-          total_size = 0
-
-          with tempfile.TemporaryDirectory(prefix="validated-archive-") as temp:
-              extraction_root = Path(temp).resolve()
-              with ZipFile(archive) as bundle:
-                  entries = bundle.infolist()
-                  if len(entries) > max_entries:
-                      raise SystemExit("Archive contains too many entries")
-
-                  validated = []
-                  for info in entries:
-                      name = info.filename
-                      if not name or "\\" in name:
-                          raise SystemExit(f"Unsafe archive path: {name!r}")
-                      raw_parts = name.rstrip("/").split("/")
-                      path = PurePosixPath(name)
-                      if (path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts)
-                              or any(part in ("", ".", "..") for part in path.parts)):
-                          raise SystemExit(f"Unsafe archive path: {name!r}")
-                      if any(part.lower() == ".git" for part in path.parts):
-                          raise SystemExit("Archive must not contain Git metadata (.git)")
-                      if path.parts and ":" in path.parts[0]:
-                          raise SystemExit(f"Drive-qualified archive path rejected: {name!r}")
-
-                      normalized = path.as_posix().rstrip("/")
-                      folded = normalized.casefold()
-                      if folded in seen:
-                          raise SystemExit(f"Duplicate or case-colliding archive path: {name!r}")
-                      seen.add(folded)
-
-                      mode = (info.external_attr >> 16) & 0xFFFF
-                      file_type = stat.S_IFMT(mode)
-                      if stat.S_ISLNK(mode) or file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
-                          raise SystemExit(f"Special files and symlinks are not allowed: {name!r}")
-                      if info.file_size > max_file_size:
-                          raise SystemExit(f"Archive entry exceeds size limit: {name!r}")
-                      total_size += info.file_size
-                      if total_size > max_total_size:
-                          raise SystemExit("Archive exceeds total uncompressed size limit")
-                      if info.file_size and info.file_size / max(info.compress_size, 1) > max_ratio:
-                          raise SystemExit(f"Suspicious compression ratio: {name!r}")
-                      validated.append((info, path))
-
-                  for info, path in validated:
-                      destination = (extraction_root / Path(*path.parts)).resolve()
-                      if extraction_root not in destination.parents and destination != extraction_root:
-                          raise SystemExit(f"Archive path escapes extraction directory: {info.filename!r}")
-                      if info.is_dir():
-                          destination.mkdir(parents=True, exist_ok=True)
-                      else:
-                          destination.parent.mkdir(parents=True, exist_ok=True)
-                          with bundle.open(info) as source, destination.open("xb") as target:
-                              shutil.copyfileobj(source, target)
-
-              top_level = list(extraction_root.iterdir())
-              source_root = top_level[0] if len(top_level) == 1 and top_level[0].is_dir() else extraction_root
-              for item in source_root.iterdir():
-                  destination = Path.cwd() / item.name
-                  if item.is_dir():
-                      shutil.copytree(item, destination, dirs_exist_ok=True)
-                  else:
-                      shutil.copy2(item, destination)
-          PY
+      - name: Run archive safety tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest tests.test_safe_extract_archive
 
       - name: Create review branch and pull request
         env:
