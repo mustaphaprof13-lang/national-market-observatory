@@ -54,10 +54,12 @@ jobs:
                   validated = []
                   for info in entries:
                       name = info.filename
-                      if not name or "\\\\" in name:
+                      if not name or "\\" in name:
                           raise SystemExit(f"Unsafe archive path: {name!r}")
+                      raw_parts = name.rstrip("/").split("/")
                       path = PurePosixPath(name)
-                      if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+                      if (path.is_absolute() or any(part in ("", ".", "..") for part in raw_parts)
+                              or any(part in ("", ".", "..") for part in path.parts)):
                           raise SystemExit(f"Unsafe archive path: {name!r}")
                       if any(part.lower() == ".git" for part in path.parts):
                           raise SystemExit("Archive must not contain Git metadata (.git)")
