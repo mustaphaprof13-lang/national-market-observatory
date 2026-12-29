@@ -154,5 +154,6 @@ exit 91
     )
     assert result.returncode == 2
     assert "CONFIRM_DATABASE_RESTORE=YES" in result.stderr
+    assert identity.stat().st_mode & 0o777 == 0o644
     assert "Docker must not be used" not in result.stderr
     assert "age must not decrypt" not in result.stderr
