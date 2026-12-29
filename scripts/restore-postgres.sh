@@ -15,13 +15,15 @@ if [[ ! -f "$AGE_IDENTITY_FILE" || ! -r "$AGE_IDENTITY_FILE" ]]; then
   echo "AGE_IDENTITY_FILE must point to a readable private identity file." >&2
   exit 2
 fi
-
 backup_file="$1"
 if [[ "${CONFIRM_DATABASE_RESTORE:-}" != "YES" ]]; then
   echo "This replaces objects in the configured database." >&2
   echo "Set CONFIRM_DATABASE_RESTORE=YES only after verifying the target and backup." >&2
   exit 2
 fi
+
+# Protect the private decryption identity from group/other access before use.
+chmod 600 "$AGE_IDENTITY_FILE"
 
 echo "Decrypting and validating PostgreSQL backup archive..."
 age -d -i "$AGE_IDENTITY_FILE" "$backup_file" \
