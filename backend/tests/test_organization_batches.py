@@ -116,3 +116,85 @@ def test_batch_manufacturer_is_synced_to_product_owner():
         cleanup.query(Category).filter(Category.id == ids[0]).delete(synchronize_session=False)
         cleanup.commit()
         cleanup.close()
+
+
+
+def test_lab_report_submission_requires_lab_accreditation_and_registered_batch(monkeypatch):
+    from datetime import date, timedelta
+    from app.models.accreditation import LaboratoryAccreditation
+
+    monkeypatch.setattr(settings, "secret_key", "lab-evidence-test-secret-key-with-enough-entropy")
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"lab-evidence-{suffix}", name_ar="اختبار تقارير مخبرية")
+    manufacturer = Organization(legal_name=f"مصنع اختبار {suffix}", organization_type="manufacturer", country_code="DZ", status="approved")
+    ordinary_org = Organization(legal_name=f"مؤسسة عادية {suffix}", organization_type="manufacturer", country_code="DZ", status="approved")
+    lab_org = Organization(legal_name=f"مخبر اختبار {suffix}", organization_type="laboratory", country_code="DZ", status="approved")
+    db.add_all([category, manufacturer, ordinary_org, lab_org]); db.flush()
+    product = Product(organization_id=manufacturer.id, category_id=category.id, product_name=f"منتج مخبري {suffix}", status="published")
+    db.add(product); db.flush()
+    variant = ProductVariant(product_id=product.id, variant_name="عبوة اختبار"); db.add(variant); db.flush()
+    batch = Batch(variant_id=variant.id, manufacturer_id=manufacturer.id, batch_number=f"LAB-{suffix}", status="pending")
+    db.add(batch); db.flush()
+    hasher = PasswordHash.recommended()
+    ordinary_user = OrganizationUser(organization_id=ordinary_org.id, email=f"ordinary-{suffix}@example.dz", password_hash=hasher.hash("Lab-Test-Password-43!"), role="organization_admin", status="approved", email_verified=True)
+    lab_user = OrganizationUser(organization_id=lab_org.id, email=f"lab-{suffix}@example.dz", password_hash=hasher.hash("Lab-Test-Password-43!"), role="organization_admin", status="approved", email_verified=True)
+    db.add_all([ordinary_user, lab_user]); db.commit()
+    ids = (category.id, manufacturer.id, ordinary_org.id, lab_org.id, product.id, variant.id, batch.id, ordinary_user.id, lab_user.id)
+    ordinary_token, lab_token = create_access_token(ordinary_user), create_access_token(lab_user)
+    db.close()
+    accreditation_id = evidence_id = None
+    try:
+        with TestClient(app) as client:
+            url = f"/api/v1/batches/{ids[6]}/evidence/me"
+            ordinary_headers = {"Authorization": f"Bearer {ordinary_token}"}
+            lab_headers = {"Authorization": f"Bearer {lab_token}"}
+            body = {"evidence_type": "lab_report"}
+
+            # Organization type alone cannot grant authority to issue lab reports.
+            denied_ordinary = client.post(url, headers=ordinary_headers, json=body)
+            assert denied_ordinary.status_code == 403
+
+            # A registered laboratory without a current verified accreditation is denied.
+            denied_unaccredited = client.post(url, headers=lab_headers, json=body)
+            assert denied_unaccredited.status_code == 403
+
+            db = SessionLocal()
+            accreditation = LaboratoryAccreditation(
+                organization_id=ids[3],
+                accreditation_number=f"ACC-{suffix}",
+                accreditation_body="جهة اعتماد اختبار",
+                scope="تحاليل غذائية",
+                issue_date=date.today() - timedelta(days=30),
+                expiry_date=date.today() + timedelta(days=365),
+                status="verified",
+            )
+            db.add(accreditation); db.commit()
+            accreditation_id = accreditation.id
+            db.close()
+
+            # Even an accredited laboratory cannot submit against a pending batch.
+            denied_pending_batch = client.post(url, headers=lab_headers, json=body)
+            assert denied_pending_batch.status_code == 409
+
+            db = SessionLocal()
+            db.query(Batch).filter(Batch.id == ids[6]).update({Batch.status: "registered"}, synchronize_session=False)
+            db.commit(); db.close()
+
+            accepted = client.post(url, headers=lab_headers, json=body)
+            assert accepted.status_code == 201, accepted.text
+            assert accepted.json()["data"]["verification_status"] == "pending"
+            evidence_id = uuid.UUID(accepted.json()["data"]["id"])
+    finally:
+        cleanup = SessionLocal()
+        if evidence_id:
+            cleanup.query(EvidenceRecord).filter(EvidenceRecord.id == evidence_id).delete(synchronize_session=False)
+        cleanup.query(BatchAuditLog).filter(BatchAuditLog.batch_id == ids[6]).delete(synchronize_session=False)
+        cleanup.query(LaboratoryAccreditation).filter(LaboratoryAccreditation.organization_id == ids[3]).delete(synchronize_session=False)
+        cleanup.query(Batch).filter(Batch.id == ids[6]).delete(synchronize_session=False)
+        cleanup.query(OrganizationUser).filter(OrganizationUser.id.in_([ids[7], ids[8]])).delete(synchronize_session=False)
+        cleanup.query(ProductVariant).filter(ProductVariant.id == ids[5]).delete(synchronize_session=False)
+        cleanup.query(Product).filter(Product.id == ids[4]).delete(synchronize_session=False)
+        cleanup.query(Organization).filter(Organization.id.in_([ids[1], ids[2], ids[3]])).delete(synchronize_session=False)
+        cleanup.query(Category).filter(Category.id == ids[0]).delete(synchronize_session=False)
+        cleanup.commit(); cleanup.close()
