@@ -91,7 +91,7 @@ app = FastAPI(
     redoc_url=None if production else "/redoc",
     openapi_url=None if production else "/openapi.json",
 )
-app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, window_seconds=60, redis_url=settings.redis_url)
+app.add_middleware(AuthRateLimitMiddleware, limit=settings.auth_rate_limit, admin_limit=settings.admin_rate_limit, window_seconds=60, redis_url=settings.redis_url)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
