@@ -15,6 +15,7 @@ from app.api.routes.auth import create_access_token
 
 def test_organization_batch_and_evidence_endpoints_enforce_tenant_isolation(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "test-secret-key-with-enough-entropy-for-batch-tests")
+    monkeypatch.setattr(settings, "admin_api_key", "batch-isolation-admin-test-key")
     db = SessionLocal()
     suffix = uuid.uuid4().hex[:10]
     category = Category(code=f"batch-tenant-{suffix}", name_ar="تصنيف دفعات")
@@ -55,7 +56,16 @@ def test_organization_batch_and_evidence_endpoints_enforce_tenant_isolation(monk
             assert evidence.json()["data"]["verification_status"] == "pending"
             foreign_evidence = client.post(f"/api/v1/batches/{batch_id}/evidence/me", headers=hb, json={"evidence_type": "certificate"})
             assert foreign_evidence.status_code == 403
+            foreign_upload = client.post(
+                f"/api/v1/batches/{batch_id}/evidence/me/upload",
+                headers=hb,
+                data={"evidence_type": "certificate"},
+                files={"file": ("proof.pdf", b"%PDF-1.4 tenant isolation test", "application/pdf")},
+            )
+            assert foreign_upload.status_code == 403
             assert client.post("/api/v1/batches/me", json={"variant_id": str(ids["variants"][0]), "batch_number": "NOAUTH"}).status_code == 401
+            assert client.get("/api/v1/admin/reviews/evidence/pending").status_code == 401
+            assert client.get("/api/v1/admin/reviews/evidence/pending", headers={"X-Admin-Key": "wrong-key"}).status_code == 401
     finally:
         cleanup = SessionLocal()
         if evidence_id:
