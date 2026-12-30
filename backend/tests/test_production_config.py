@@ -1,6 +1,7 @@
 import pytest
+from pydantic import ValidationError
 
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.main import validate_production_settings
 
 
@@ -38,3 +39,26 @@ def test_production_accepts_distinct_signing_and_admin_keys(monkeypatch):
     configure_valid_production(monkeypatch, admin_key="a" * 48)
 
     validate_production_settings()
+
+
+@pytest.mark.parametrize("field", ["auth_rate_limit", "admin_rate_limit"])
+@pytest.mark.parametrize("invalid_value", [0, -1])
+def test_rate_limit_settings_must_be_positive(field, invalid_value):
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="postgresql://localhost/test",
+            secret_key="test-secret",
+            **{field: invalid_value},
+        )
+
+
+def test_rate_limit_settings_accept_positive_values():
+    configured = Settings(
+        database_url="postgresql://localhost/test",
+        secret_key="test-secret",
+        auth_rate_limit=1,
+        admin_rate_limit=1,
+    )
+
+    assert configured.auth_rate_limit == 1
+    assert configured.admin_rate_limit == 1
