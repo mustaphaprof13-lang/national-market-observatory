@@ -404,3 +404,38 @@ def test_distinct_peer_ips_have_independent_rate_limit_buckets():
     assert second.status_code == 200
     assert limited.status_code == 429
     assert other_ip.status_code == 200
+
+
+def test_redis_rate_limit_keys_use_peer_ip_and_ignore_forwarded_for(monkeypatch):
+    redis_client = AsyncMock()
+    redis_client.eval.side_effect = [[1, 60], [2, 60], [3, 59], [1, 60]]
+    monkeypatch.setattr(Redis, "from_url", lambda *args, **kwargs: redis_client)
+    app = _test_app(redis_url="redis://localhost:6379/0")
+
+    with (
+        TestClient(app, client=("198.51.100.10", 12345)) as first_client,
+        TestClient(app, client=("198.51.100.20", 12345)) as second_client,
+    ):
+        first = first_client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        )
+        second = first_client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.2"},
+        )
+        limited = first_client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.3"},
+        )
+        other_ip = second_client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        )
+
+    assert [first.status_code, second.status_code, limited.status_code, other_ip.status_code] == [
+        200, 200, 429, 200
+    ]
+    redis_keys = [call.args[2] for call in redis_client.eval.await_args_list]
+    assert redis_keys[0] == redis_keys[1] == redis_keys[2]
+    assert redis_keys[3] != redis_keys[0]
