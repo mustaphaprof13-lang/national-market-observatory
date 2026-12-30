@@ -362,3 +362,42 @@ def test_redis_admin_key_attempts_share_a_global_bucket(monkeypatch):
     assert [first.status_code, second.status_code, third.status_code] == [200, 200, 429]
     assert redis_client.eval.await_count == 3
     assert third.headers["Retry-After"] == "59"
+
+
+
+def test_forwarded_for_header_cannot_change_rate_limit_identity():
+    # The middleware deliberately keys limits from the ASGI peer address,
+    # not from a caller-controlled X-Forwarded-For header.
+    with TestClient(_test_app(), client=("198.51.100.10", 12345)) as client:
+        first = client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        )
+        second = client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.2"},
+        )
+        third = client.post(
+            "/api/v1/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.3"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 429
+
+
+def test_distinct_peer_ips_have_independent_rate_limit_buckets():
+    with (
+        TestClient(_test_app(), client=("198.51.100.10", 12345)) as first_client,
+        TestClient(_test_app(), client=("198.51.100.20", 12345)) as second_client,
+    ):
+        first = first_client.post("/api/v1/auth/login")
+        second = first_client.post("/api/v1/auth/login")
+        limited = first_client.post("/api/v1/auth/login")
+        other_ip = second_client.post("/api/v1/auth/login")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert limited.status_code == 429
+    assert other_ip.status_code == 200
