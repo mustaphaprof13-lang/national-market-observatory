@@ -23,7 +23,7 @@ function normalizeApiBase(value){
  const localHost=["localhost","127.0.0.1","[::1]"].includes(u.hostname);
  if(u.protocol!=="https:"&&!(u.protocol==="http:"&&localHost))throw Error("يجب استخدام HTTPS، باستثناء خوادم التطوير المحلية.");
  if(u.username||u.password||u.search||u.hash)throw Error("يُمنع تضمين بيانات اعتماد أو معاملات أو جزء إضافي في عنوان API.");
- return u.origin+u.pathname.replace(/\\/+$/,"");
+ return u.origin+u.pathname.replace(/\/+$/,"");
 }
 let base="";
 try{base=normalizeApiBase(localStorage.getItem(KEY)||"")}catch{localStorage.removeItem(KEY)}
