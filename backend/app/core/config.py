@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,8 +8,8 @@ class Settings(BaseSettings):
     database_url: str
     secret_key: str
     admin_api_key: str | None = None
-    auth_rate_limit: int = 10
-    admin_rate_limit: int = 30
+    auth_rate_limit: int = Field(default=10, ge=1)
+    admin_rate_limit: int = Field(default=30, ge=1)
     redis_url: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -27,5 +28,5 @@ class Settings(BaseSettings):
     evidence_clamav_port: int = 3310
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-    
+
 settings = Settings()
