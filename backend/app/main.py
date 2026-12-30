@@ -1,4 +1,5 @@
 from urllib.parse import urlsplit
+import secrets
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -60,6 +61,8 @@ def validate_production_settings():
         problems.append("SECRET_KEY must contain at least 32 characters")
     if not settings.admin_api_key or len(settings.admin_api_key) < 32:
         problems.append("ADMIN_API_KEY must be a separate key of at least 32 characters")
+    elif secrets.compare_digest(settings.admin_api_key, settings.secret_key):
+        problems.append("ADMIN_API_KEY must differ from SECRET_KEY")
     if not _is_https_origin(settings.account_action_base_url):
         problems.append("ACCOUNT_ACTION_BASE_URL must be an HTTPS origin without a path, query or fragment")
     if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from]):
