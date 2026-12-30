@@ -55,9 +55,10 @@ jobs:
               'function normalizeApiBase(value)',
               'u.protocol!=="https:"',
               'u.username||u.password||u.search||u.hash',
-              'sessionStorage.getItem(TOKEN_ORIGIN_KEY)!==new URL(base).origin',
-              'sessionStorage.setItem(TOKEN_ORIGIN_KEY,new URL(base).origin)',
+              'sessionStorage.getItem(TOKEN_ORIGIN_KEY)!==base',
+              'sessionStorage.setItem(TOKEN_ORIGIN_KEY,base)',
               'sessionStorage.removeItem(TOKEN_ORIGIN_KEY)',
+              'sessionStorage.removeItem(TOKEN_KEY);sessionStorage.removeItem(TOKEN_ORIGIN_KEY);$(
               '/api/v1/products/me/',
               '/api/v1/batches/me',
               '/evidence/me',
