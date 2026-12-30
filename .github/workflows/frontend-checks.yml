@@ -51,6 +51,7 @@ jobs:
               "/api/v1/batches/verification?batch_number=",
               'id="market"',
               'id="verify"',
+              'safe(statusText[s]||s||"—")',
               '/api/v1/products/me/',
               '/api/v1/batches/me',
               '/evidence/me',

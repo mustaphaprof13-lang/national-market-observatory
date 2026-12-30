@@ -21,7 +21,7 @@ const statusText={pending:"قيد المراجعة",approved:"معتمد",reject
 function msg(id,text,type){$(id).textContent=text;$(id).className="notice show "+type}
 function clearMsg(id){$(id).className="notice"}
 function safe(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function tag(s){return '<span class="tag '+(s==="pending"?"pending":s==="rejected"?"rejected":"")+'">'+(statusText[s]||s||"—")+"</span>"}
+function tag(s){return '<span class="tag '+(s==="pending"?"pending":s==="rejected"?"rejected":"")+'">'+safe(statusText[s]||s||"—")+"</span>"}
 function go(id){document.querySelectorAll(".section").forEach(x=>x.classList.toggle("active",x.id===id));document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x.dataset.tab===id));window.scrollTo({top:0,behavior:"smooth"})}
 document.querySelectorAll("[data-tab]").forEach(x=>x.onclick=()=>{go(x.dataset.tab);if(x.dataset.tab==="market"){loadMarketFilters();loadMarket(true)}});document.querySelectorAll("[data-go]").forEach(x=>x.onclick=()=>go(x.dataset.go));
 async function call(path,opt={}){if(!base)throw Error("اضبط عنوان API أولًا.");let h=Object.assign({},opt.headers||{});if(opt.body)h["Content-Type"]="application/json";if(opt.auth&&token)h.Authorization="Bearer "+token;if(opt.admin)h["X-Admin-Key"]=opt.admin;let r=await fetch(base+path,{...opt,headers:h});let d={};try{d=await r.json()}catch{}if(!r.ok)throw Error(d.detail||d.message||"تعذر إتمام الطلب ("+r.status+")");return d}
