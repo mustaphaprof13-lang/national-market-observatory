@@ -24,19 +24,27 @@ return {current, ttl}
 class AuthRateLimitMiddleware(BaseHTTPMiddleware):
     """Shared Redis limiter when configured; process-local fallback for development."""
 
-    def __init__(self, app, limit: int = 10, window_seconds: int = 60, redis_url: str | None = None):
+    def __init__(self, app, limit: int = 10, admin_limit: int = 30, window_seconds: int = 60, redis_url: str | None = None):
         super().__init__(app)
         self.limit = limit
+        self.admin_limit = admin_limit
         self.window_seconds = window_seconds
         self._attempts = defaultdict(deque)
         self._lock = threading.Lock()
         self._redis = Redis.from_url(redis_url, decode_responses=True) if redis_url else None
 
     async def dispatch(self, request: Request, call_next):
-        if request.method != "POST":
-            return await call_next(request)
-
         path = request.url.path
+        has_admin_key = request.headers.get("x-admin-key") is not None
+        if has_admin_key:
+            # All admin-key checks share one per-IP bucket across routes and methods,
+            # preventing brute-force attempts from rotating endpoint paths.
+            rate_limit_path = "__admin_key_validation__"
+            request_limit = self.admin_limit
+        elif request.method != "POST":
+            return await call_next(request)
+        else:
+            request_limit = self.limit
         limited_paths = {
             "/api/v1/auth/login",
             "/api/v1/auth/register",
@@ -48,12 +56,13 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
         # Normalize UUID-bearing upload URLs so callers cannot evade the limit
         # by rotating batch IDs. The shared bucket also protects costly scanning
         # and private-storage writes from repeated uploads.
-        if re.fullmatch(r"/api/v1/batches/[0-9a-fA-F-]{36}/evidence/me/upload", path):
-            rate_limit_path = "/api/v1/batches/{batch_id}/evidence/me/upload"
-        elif path in limited_paths:
-            rate_limit_path = path
-        else:
-            return await call_next(request)
+        if not has_admin_key:
+            if re.fullmatch(r"/api/v1/batches/[0-9a-fA-F-]{36}/evidence/me/upload", path):
+                rate_limit_path = "/api/v1/batches/{batch_id}/evidence/me/upload"
+            elif path in limited_paths:
+                rate_limit_path = path
+            else:
+                return await call_next(request)
 
         # Do not trust X-Forwarded-For unless a trusted proxy is explicitly configured.
         client_ip = request.client.host if request.client else "unknown"
@@ -70,7 +79,7 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
                     content={"success": False, "detail": "خدمة المصادقة غير متاحة مؤقتًا؛ حاول لاحقًا"},
                     headers={"Retry-After": "5"},
                 )
-            if int(count) > self.limit:
+            if int(count) > request_limit:
                 return self._rate_limited(max(1, int(ttl)))
             return await call_next(request)
 
@@ -82,7 +91,7 @@ class AuthRateLimitMiddleware(BaseHTTPMiddleware):
             cutoff = now - self.window_seconds
             while attempts and attempts[0] <= cutoff:
                 attempts.popleft()
-            if len(attempts) >= self.limit:
+            if len(attempts) >= request_limit:
                 retry_after = max(1, int(self.window_seconds - (now - attempts[0])))
                 return self._rate_limited(retry_after)
             attempts.append(now)

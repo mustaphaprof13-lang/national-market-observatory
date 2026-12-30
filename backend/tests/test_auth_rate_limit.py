@@ -40,6 +40,14 @@ def _test_app(**middleware_options):
     def upload_evidence(batch_id: str):
         return {"ok": True}
 
+    @test_app.get("/api/v1/admin/one")
+    def admin_read_one():
+        return {"ok": True}
+
+    @test_app.patch("/api/v1/admin/two")
+    def admin_update_two():
+        return {"ok": True}
+
     return test_app
 
 
@@ -322,3 +330,35 @@ def test_registration_failed_verification_email_revokes_token(monkeypatch):
     assert exc.value.status_code == 503
     assert revoked == [(db, "raw-verification-token")]
     db.commit.assert_called_once()
+
+
+
+def test_admin_key_attempts_share_a_limit_across_routes_and_methods():
+    headers = {"X-Admin-Key": "incorrect-or-correct-key"}
+    with TestClient(_test_app(admin_limit=2)) as client:
+        first = client.get("/api/v1/admin/one", headers=headers)
+        second = client.patch("/api/v1/admin/two", headers=headers)
+        third = client.get("/api/v1/admin/one", headers=headers)
+        no_key = client.get("/api/v1/admin/one")
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert third.status_code == 429
+    assert int(third.headers["Retry-After"]) >= 1
+    assert no_key.status_code == 200
+
+
+def test_redis_admin_key_attempts_share_a_global_bucket(monkeypatch):
+    redis_client = AsyncMock()
+    redis_client.eval.side_effect = [[1, 60], [2, 60], [3, 59]]
+    monkeypatch.setattr(Redis, "from_url", lambda *args, **kwargs: redis_client)
+    headers = {"X-Admin-Key": "wrong-key"}
+
+    with TestClient(_test_app(admin_limit=2, redis_url="redis://localhost:6379/0")) as client:
+        first = client.get("/api/v1/admin/one", headers=headers)
+        second = client.patch("/api/v1/admin/two", headers=headers)
+        third = client.get("/api/v1/admin/one", headers=headers)
+
+    assert [first.status_code, second.status_code, third.status_code] == [200, 200, 429]
+    assert redis_client.eval.await_count == 3
+    assert third.headers["Retry-After"] == "59"

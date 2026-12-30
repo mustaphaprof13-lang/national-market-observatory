@@ -45,6 +45,8 @@ jobs:
       APP_ENV: test
       DATABASE_URL: postgresql+psycopg://nmo_user:test_password_only_for_ci@localhost:5432/nmo_test
       SECRET_KEY: ci-only-not-a-production-secret
+      # Keep integration tests independent; the dedicated middleware tests verify the production limit.
+      ADMIN_RATE_LIMIT: 1000
 
     steps:
       - name: Download repository source
