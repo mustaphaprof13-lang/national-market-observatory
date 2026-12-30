@@ -16,7 +16,7 @@ jobs:
       changed: ${{ steps.patch.outputs.changed }}
     steps:
       - name: Checkout main branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: main
           fetch-depth: 1
@@ -73,7 +73,7 @@ jobs:
 
       - name: Upload validated Git patch
         if: steps.patch.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: validated-import-patch
           path: ${{ runner.temp }}/validated-import.patch
@@ -91,13 +91,13 @@ jobs:
       pull-requests: write
     steps:
       - name: Checkout the exact validated base commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.validate.outputs.base_sha }}
           fetch-depth: 0
 
       - name: Download validated Git patch
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: validated-import-patch
           path: ${{ runner.temp }}/validated-import
