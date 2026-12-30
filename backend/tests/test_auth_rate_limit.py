@@ -388,9 +388,12 @@ def test_forwarded_for_header_cannot_change_rate_limit_identity():
 
 
 def test_distinct_peer_ips_have_independent_rate_limit_buckets():
+    # Both clients must share the same app/middleware instance so the test
+    # verifies IP partitioning rather than separate in-memory limiter state.
+    app = _test_app()
     with (
-        TestClient(_test_app(), client=("198.51.100.10", 12345)) as first_client,
-        TestClient(_test_app(), client=("198.51.100.20", 12345)) as second_client,
+        TestClient(app, client=("198.51.100.10", 12345)) as first_client,
+        TestClient(app, client=("198.51.100.20", 12345)) as second_client,
     ):
         first = first_client.post("/api/v1/auth/login")
         second = first_client.post("/api/v1/auth/login")
