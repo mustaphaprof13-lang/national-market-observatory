@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -45,6 +45,11 @@ class AccreditationReview(BaseModel):
     status: str = Field(pattern=r"^(verified|rejected)$")
 
 
+class AccreditationRevocation(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    reason: str = Field(min_length=10, max_length=2000)
+
+
 def _payload(item: LaboratoryAccreditation, organization: Organization):
     return {
         "id": str(item.id),
@@ -56,6 +61,8 @@ def _payload(item: LaboratoryAccreditation, organization: Organization):
         "issue_date": item.issue_date.isoformat(),
         "expiry_date": item.expiry_date.isoformat(),
         "status": item.status,
+        "revoked_at": item.revoked_at.isoformat() if item.revoked_at else None,
+        "revocation_reason": item.revocation_reason,
         "is_current": item.status == "verified" and item.expiry_date >= date.today(),
     }
 
@@ -154,6 +161,47 @@ def review_accreditation(
     return {"success": True, "message": "تم تحديث حالة الاعتماد", "data": _payload(item, organization)}
 
 
+@router.patch("/{accreditation_id}/revoke", dependencies=[Depends(require_admin)])
+def revoke_accreditation(
+    accreditation_id: UUID,
+    payload: AccreditationRevocation,
+    db: Session = Depends(get_db),
+):
+    reason = payload.reason.strip()
+    if len(reason) < 10:
+        raise HTTPException(status_code=422, detail="يجب أن يوضح سبب السحب بما لا يقل عن 10 أحرف")
+    item = db.scalar(
+        select(LaboratoryAccreditation)
+        .where(
+            LaboratoryAccreditation.id == accreditation_id,
+            LaboratoryAccreditation.status == "verified",
+        )
+        .with_for_update()
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="الاعتماد غير موجود أو ليس في حالة اعتماد سارية")
+    organization = db.get(Organization, item.organization_id)
+    previous = item.status
+    item.status = "revoked"
+    item.revoked_at = datetime.now(timezone.utc)
+    item.revocation_reason = reason
+    db.add(AccreditationAuditLog(
+        accreditation_id=item.id,
+        actor="admin",
+        action="accreditation_revoked",
+        previous_status=previous,
+        new_status="revoked",
+        reason=reason,
+    ))
+    db.commit()
+    db.refresh(item)
+    return {
+        "success": True,
+        "message": "تم سحب الاعتماد وإيقاف ظهوره في التحقق العام",
+        "data": _payload(item, organization) if organization else None,
+    }
+
+
 @router.get("")
 def list_current_accreditations(
     q: str | None = Query(default=None, min_length=1, max_length=200),
@@ -210,6 +258,7 @@ def list_accreditation_audit(
                 "action": item.action,
                 "previous_status": item.previous_status,
                 "new_status": item.new_status,
+                "reason": item.reason,
                 "created_at": item.created_at.isoformat() if item.created_at else None,
             }
             for item in records
