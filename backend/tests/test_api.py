@@ -1,4 +1,5 @@
 import uuid
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1152,5 +1153,78 @@ def test_organization_registration_api_rejects_case_and_whitespace_duplicate():
     finally:
         cleanup = SessionLocal()
         cleanup.query(Organization).filter(Organization.id == original_id).delete()
+        cleanup.commit()
+        cleanup.close()
+
+
+def test_admin_can_revoke_verified_lab_accreditation_and_public_listing_hides_it(monkeypatch):
+    Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-secret")
+    suffix = uuid.uuid4().hex[:12]
+    db = SessionLocal()
+    organization = Organization(
+        legal_name=f"مخبر سحب الاعتماد {suffix}",
+        organization_type="laboratory",
+        country_code="DZ",
+        status="approved",
+    )
+    db.add(organization)
+    db.flush()
+    accreditation = LaboratoryAccreditation(
+        organization_id=organization.id,
+        accreditation_number=f"ACC-REVOKE-{suffix}",
+        accreditation_body="هيئة اختبار",
+        scope="اختبارات الجودة والسلامة",
+        issue_date=date.today() - timedelta(days=30),
+        expiry_date=date.today() + timedelta(days=365),
+        status="verified",
+    )
+    db.add(accreditation)
+    db.commit()
+    accreditation_id = accreditation.id
+    organization_id = organization.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            unauthorized = client.patch(
+                f"/api/v1/accreditations/{accreditation_id}/revoke",
+                json={"reason": "تعذر التحقق من شروط الاعتماد"},
+            )
+            revoked = client.patch(
+                f"/api/v1/accreditations/{accreditation_id}/revoke",
+                headers={"X-Admin-Key": "test-admin-secret"},
+                json={"reason": "تعذر التحقق من شروط الاعتماد بعد إعادة التقييم"},
+            )
+            public_list = client.get("/api/v1/accreditations")
+
+        assert unauthorized.status_code == 401
+        assert revoked.status_code == 200
+        assert revoked.json()["data"]["status"] == "revoked"
+        assert revoked.json()["data"]["revoked_at"]
+        assert revoked.json()["data"]["revocation_reason"] == "تعذر التحقق من شروط الاعتماد بعد إعادة التقييم"
+        assert public_list.status_code == 200
+        assert all(item["id"] != str(accreditation_id) for item in public_list.json()["data"])
+
+        db = SessionLocal()
+        audit = db.query(AccreditationAuditLog).filter(
+            AccreditationAuditLog.accreditation_id == accreditation_id,
+            AccreditationAuditLog.action == "accreditation_revoked",
+        ).one()
+        assert audit.previous_status == "verified"
+        assert audit.new_status == "revoked"
+        assert audit.reason == "تعذر التحقق من شروط الاعتماد بعد إعادة التقييم"
+        db.close()
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(AccreditationAuditLog).filter(
+            AccreditationAuditLog.accreditation_id == accreditation_id
+        ).delete(synchronize_session=False)
+        cleanup.query(LaboratoryAccreditation).filter(
+            LaboratoryAccreditation.id == accreditation_id
+        ).delete(synchronize_session=False)
+        cleanup.query(Organization).filter(
+            Organization.id == organization_id
+        ).delete(synchronize_session=False)
         cleanup.commit()
         cleanup.close()
