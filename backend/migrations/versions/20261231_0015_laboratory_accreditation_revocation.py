@@ -13,17 +13,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "laboratory_accreditations",
-        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+    # The initial migration uses Base.metadata.create_all(), which may
+    # already create columns introduced by newer model metadata on a clean DB.
+    # IF NOT EXISTS keeps this incremental migration safe in that bootstrap path.
+    op.execute(
+        "ALTER TABLE laboratory_accreditations "
+        "ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMP WITH TIME ZONE"
     )
-    op.add_column(
-        "laboratory_accreditations",
-        sa.Column("revocation_reason", sa.Text(), nullable=True),
+    op.execute(
+        "ALTER TABLE laboratory_accreditations "
+        "ADD COLUMN IF NOT EXISTS revocation_reason TEXT"
     )
-    op.add_column(
-        "accreditation_audit_logs",
-        sa.Column("reason", sa.Text(), nullable=True),
+    op.execute(
+        "ALTER TABLE accreditation_audit_logs "
+        "ADD COLUMN IF NOT EXISTS reason TEXT"
     )
     op.drop_constraint(
         "ck_laboratory_accreditations_status",
