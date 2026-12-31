@@ -43,6 +43,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # A downgrade cannot retain the new status value. Preserve the fact that
+    # the accreditation is no longer approved by mapping revoked to rejected.
+    op.execute("UPDATE laboratory_accreditations SET status = 'rejected' WHERE status = 'revoked'")
     op.drop_constraint(
         "ck_laboratory_accreditations_revocation_metadata",
         "laboratory_accreditations",
