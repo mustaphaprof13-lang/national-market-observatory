@@ -248,3 +248,53 @@ def test_public_batch_verification_hides_lab_report_with_expired_accreditation_b
         cleanup.query(Organization).filter(Organization.id.in_(organization_ids)).delete(synchronize_session=False)
         cleanup.query(Category).filter(Category.id == category_id).delete(synchronize_session=False)
         cleanup.commit(); cleanup.close()
+
+
+
+def test_public_batch_verification_hides_lab_report_with_revoked_accreditation_but_keeps_other_verified_evidence():
+    from datetime import date, timedelta
+    from app.models.accreditation import LaboratoryAccreditation
+
+    db = SessionLocal()
+    suffix = uuid.uuid4().hex[:10]
+    category = Category(code=f"expired-lab-{suffix}", name_ar="اختبار اعتماد مخبري منتهي")
+    manufacturer = Organization(legal_name=f"مصنع اعتماد منتهي {suffix}", organization_type="manufacturer", country_code="DZ", status="approved")
+    laboratory = Organization(legal_name=f"مخبر اعتماد منتهي {suffix}", trade_name="مخبر اختبار الاعتماد المنتهي", organization_type="laboratory", country_code="DZ", status="approved")
+    db.add_all([category, manufacturer, laboratory]); db.flush()
+    product = Product(organization_id=manufacturer.id, category_id=category.id, product_name=f"منتج اختبار الاعتماد {suffix}", status="published")
+    db.add(product); db.flush()
+    variant = ProductVariant(product_id=product.id, variant_name="عبوة اختبار")
+    db.add(variant); db.flush()
+    batch = Batch(variant_id=variant.id, manufacturer_id=manufacturer.id, batch_number=f"REVOKED-ACC-{suffix}", status="registered")
+    db.add(batch); db.flush()
+    accreditation = LaboratoryAccreditation(organization_id=laboratory.id, accreditation_number=f"REVOKED-{suffix}", accreditation_body="جهة اعتماد اختبار", scope="تحاليل غذائية", issue_date=date.today() - timedelta(days=30), expiry_date=date.today() + timedelta(days=365), status="revoked")
+    db.add(accreditation); db.flush()
+    expired_lab_report = EvidenceRecord(evidence_type="lab_report", subject_type="batch", subject_id=batch.id, source_organization_id=laboratory.id, verification_status="verified")
+    manufacturer_certificate = EvidenceRecord(evidence_type="certificate", subject_type="batch", subject_id=batch.id, source_organization_id=manufacturer.id, verification_status="verified")
+    db.add_all([expired_lab_report, manufacturer_certificate]); db.commit()
+    batch_id = batch.id
+    evidence_ids = [expired_lab_report.id, manufacturer_certificate.id]
+    accreditation_id, variant_id, product_id = accreditation.id, variant.id, product.id
+    organization_ids = [manufacturer.id, laboratory.id]
+    category_id = category.id
+    db.close()
+
+    try:
+        with TestClient(app) as client:
+            response = client.get(f"/api/v1/batches/{batch_id}/verification")
+        assert response.status_code == 200
+        evidence = response.json()["data"]["verified_evidence"]
+        assert not any(item.get("accreditation_number") == f"REVOKED-{suffix}" for item in evidence)
+        assert any(item["type"] == "certificate" for item in evidence)
+        assert all("file_storage_key" not in item for item in evidence)
+    finally:
+        cleanup = SessionLocal()
+        cleanup.query(EvidenceRecord).filter(EvidenceRecord.id.in_(evidence_ids)).delete(synchronize_session=False)
+        cleanup.query(BatchAuditLog).filter(BatchAuditLog.batch_id == batch_id).delete(synchronize_session=False)
+        cleanup.query(Batch).filter(Batch.id == batch_id).delete(synchronize_session=False)
+        cleanup.query(LaboratoryAccreditation).filter(LaboratoryAccreditation.id == accreditation_id).delete(synchronize_session=False)
+        cleanup.query(ProductVariant).filter(ProductVariant.id == variant_id).delete(synchronize_session=False)
+        cleanup.query(Product).filter(Product.id == product_id).delete(synchronize_session=False)
+        cleanup.query(Organization).filter(Organization.id.in_(organization_ids)).delete(synchronize_session=False)
+        cleanup.query(Category).filter(Category.id == category_id).delete(synchronize_session=False)
+        cleanup.commit(); cleanup.close()
