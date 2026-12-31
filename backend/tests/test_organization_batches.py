@@ -251,7 +251,7 @@ def test_public_batch_verification_hides_lab_report_with_expired_accreditation_b
 
 
 
-def test_public_batch_verification_hides_lab_report_with_revoked_accreditation_but_keeps_other_verified_evidence():
+def test_public_batch_verification_hides_lab_report_with_rejected_accreditation_but_keeps_other_verified_evidence():
     from datetime import date, timedelta
     from app.models.accreditation import LaboratoryAccreditation
 
@@ -265,9 +265,9 @@ def test_public_batch_verification_hides_lab_report_with_revoked_accreditation_b
     db.add(product); db.flush()
     variant = ProductVariant(product_id=product.id, variant_name="عبوة اختبار")
     db.add(variant); db.flush()
-    batch = Batch(variant_id=variant.id, manufacturer_id=manufacturer.id, batch_number=f"REVOKED-ACC-{suffix}", status="registered")
+    batch = Batch(variant_id=variant.id, manufacturer_id=manufacturer.id, batch_number=f"REJECTED-ACC-{suffix}", status="registered")
     db.add(batch); db.flush()
-    accreditation = LaboratoryAccreditation(organization_id=laboratory.id, accreditation_number=f"REVOKED-{suffix}", accreditation_body="جهة اعتماد اختبار", scope="تحاليل غذائية", issue_date=date.today() - timedelta(days=30), expiry_date=date.today() + timedelta(days=365), status="revoked")
+    accreditation = LaboratoryAccreditation(organization_id=laboratory.id, accreditation_number=f"REJECTED-{suffix}", accreditation_body="جهة اعتماد اختبار", scope="تحاليل غذائية", issue_date=date.today() - timedelta(days=30), expiry_date=date.today() + timedelta(days=365), status="rejected")
     db.add(accreditation); db.flush()
     expired_lab_report = EvidenceRecord(evidence_type="lab_report", subject_type="batch", subject_id=batch.id, source_organization_id=laboratory.id, verification_status="verified")
     manufacturer_certificate = EvidenceRecord(evidence_type="certificate", subject_type="batch", subject_id=batch.id, source_organization_id=manufacturer.id, verification_status="verified")
