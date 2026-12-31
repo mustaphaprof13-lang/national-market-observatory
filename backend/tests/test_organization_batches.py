@@ -284,7 +284,7 @@ def test_public_batch_verification_hides_lab_report_with_rejected_accreditation_
             response = client.get(f"/api/v1/batches/{batch_id}/verification")
         assert response.status_code == 200
         evidence = response.json()["data"]["verified_evidence"]
-        assert not any(item.get("accreditation_number") == f"REVOKED-{suffix}" for item in evidence)
+        assert not any(item["type"] == "lab_report" for item in evidence)
         assert any(item["type"] == "certificate" for item in evidence)
         assert all("file_storage_key" not in item for item in evidence)
     finally:
