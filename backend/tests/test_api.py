@@ -1182,6 +1182,7 @@ def test_admin_can_revoke_verified_lab_accreditation_and_public_listing_hides_it
     db.add(accreditation)
     db.commit()
     accreditation_id = accreditation.id
+    organization_id = organization.id
     db.close()
 
     try:
@@ -1223,7 +1224,7 @@ def test_admin_can_revoke_verified_lab_accreditation_and_public_listing_hides_it
             LaboratoryAccreditation.id == accreditation_id
         ).delete(synchronize_session=False)
         cleanup.query(Organization).filter(
-            Organization.id == organization.id
+            Organization.id == organization_id
         ).delete(synchronize_session=False)
         cleanup.commit()
         cleanup.close()
