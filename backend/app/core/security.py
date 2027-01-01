@@ -12,7 +12,11 @@ def require_admin(x_admin_key: str | None = Header(default=None, alias="X-Admin-
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="لم يتم إعداد مفتاح الإدارة في بيئة الخادم",
         )
-    if not x_admin_key or not secrets.compare_digest(x_admin_key, configured_key):
+    # compare_digest accepts only ASCII strings; compare UTF-8 bytes so a
+    # non-ASCII invalid header is rejected normally instead of raising 500.
+    supplied = x_admin_key.encode("utf-8") if x_admin_key else b""
+    expected = configured_key.encode("utf-8")
+    if not supplied or not secrets.compare_digest(supplied, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="مفتاح الإدارة غير صالح",

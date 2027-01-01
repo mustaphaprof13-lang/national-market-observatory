@@ -1,9 +1,11 @@
 import uuid
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
+from app.core.security import require_admin
 from app.main import app
 
 
@@ -71,3 +73,12 @@ def test_admin_routes_fail_closed_when_admin_key_is_not_configured(monkeypatch):
         response = client.get("/api/v1/admin/reviews/batches/pending")
 
     assert response.status_code == 503
+
+
+def test_non_ascii_invalid_admin_key_is_rejected_without_server_error(monkeypatch):
+    monkeypatch.setattr(settings, "admin_api_key", "test-admin-key-for-route-auth")
+
+    with pytest.raises(HTTPException) as exc:
+        require_admin(x_admin_key="clé-admin-incorrect")
+
+    assert exc.value.status_code == 401
