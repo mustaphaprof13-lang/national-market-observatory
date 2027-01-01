@@ -58,10 +58,10 @@ def test_email_verification_token_is_single_use_and_only_hash_is_stored():
 
     try:
         with TestClient(app) as client:
-            verified = client.get("/api/v1/auth/verify-email", params={"token": raw_token})
+            verified = client.post("/api/v1/auth/verify-email", json={"token": raw_token})
             assert verified.status_code == 200
             assert verified.json()["success"] is True
-            reused = client.get("/api/v1/auth/verify-email", params={"token": raw_token})
+            reused = client.post("/api/v1/auth/verify-email", json={"token": raw_token})
             assert reused.status_code == 400
 
         db = SessionLocal()
@@ -253,7 +253,7 @@ def test_expired_email_verification_token_is_rejected():
 
     try:
         with TestClient(app) as client:
-            response = client.get("/api/v1/auth/verify-email", params={"token": raw_token})
+            response = client.post("/api/v1/auth/verify-email", json={"token": raw_token})
             assert response.status_code == 400
 
         db = SessionLocal()
@@ -380,9 +380,9 @@ def test_resend_verification_invalidates_previous_unused_link(monkeypatch):
         with TestClient(app) as client:
             response = client.post("/api/v1/auth/verification/resend", json={"email": email})
             assert response.status_code == 200
-            assert client.get("/api/v1/auth/verify-email", params={"token": old_token}).status_code == 400
+            assert client.post("/api/v1/auth/verify-email", json={"token": old_token}).status_code == 400
             new_token = delivered[0].split("verify-email?token=", 1)[1].split()[0]
-            verified = client.get("/api/v1/auth/verify-email", params={"token": new_token})
+            verified = client.post("/api/v1/auth/verify-email", json={"token": new_token})
             assert verified.status_code == 200
 
         db = SessionLocal()
