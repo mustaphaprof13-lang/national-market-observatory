@@ -103,8 +103,9 @@ def consume_token(db: Session, raw: str, purpose: str) -> AuthActionToken:
     return record
 
 
-@router.get("/verify-email")
-def verify_email(token: str, db: Session = Depends(get_db)):
+@router.post("/verify-email")
+def verify_email(payload: TokenRequest, db: Session = Depends(get_db)):
+    token = payload.token
     digest = hashlib.sha256(token.encode()).hexdigest()
     token_owner_id = db.scalar(select(AuthActionToken.user_id).where(
         AuthActionToken.token_hash == digest,
