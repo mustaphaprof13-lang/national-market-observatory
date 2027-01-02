@@ -67,6 +67,8 @@ def validate_production_settings():
         problems.append("ACCOUNT_ACTION_BASE_URL must be an HTTPS origin without a path, query or fragment")
     if not all([settings.smtp_host, settings.smtp_username, settings.smtp_password, settings.smtp_from]):
         problems.append("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD and SMTP_FROM are required")
+    if not settings.smtp_starttls:
+        problems.append("SMTP_STARTTLS must be enabled in production to protect mail credentials and message contents")
     if not settings.redis_url:
         problems.append("REDIS_URL is required for shared production rate limiting")
     cors_origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
