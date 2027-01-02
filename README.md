@@ -10,6 +10,8 @@
 1. انسخ `.env.example` إلى `.env`.
 2. اضبط إعدادات SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`) حتى تصل رسائل التحقق والاستعادة؛ اضبط `ACCOUNT_ACTION_BASE_URL` على عنوان واجهة الويب العامة التي تستضيف `frontend/`؛ وتُضبط `CORS_ORIGINS` على أصل الواجهة الموثوق. لرفع الأدلة فعليًا، جهّز حاوية S3-compatible خاصة واضبط `EVIDENCE_S3_BUCKET` و`EVIDENCE_S3_ACCESS_KEY` و`EVIDENCE_S3_SECRET_KEY`، وحدد `EVIDENCE_CLAMAV_HOST` لخدمة ClamAV على شبكة خاصة، ويمكن تحديد `EVIDENCE_S3_ENDPOINT_URL` و`EVIDENCE_S3_REGION`.
 3. غيّر `POSTGRES_PASSWORD` و`SECRET_KEY` و`ADMIN_API_KEY` إلى قيم عشوائية قوية ومختلفة قبل التشغيل، ولا تشارك مفتاح الإدارة.
+
+في الإنتاج، يجب تشفير الاتصالات بخدمات البيانات البعيدة: أضف `?sslmode=require` إلى `DATABASE_URL` (ويُفضّل `verify-full` عند إعداد شهادة CA والتحقق من اسم المضيف)، واستخدم `rediss://` في `REDIS_URL`. يسمح التطبيق بعناوين `db` و`redis` المحلية المستخدمة داخل شبكة Docker Compose دون TLS فقط؛ لا تنشر PostgreSQL أو Redis مباشرة على الإنترنت. لا تضع بيانات الاتصال الحقيقية في المستودع.
 4. شغّل:
    ```bash
    docker compose up --build
