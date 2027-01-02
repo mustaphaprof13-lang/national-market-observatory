@@ -15,7 +15,8 @@ def configure_valid_production(monkeypatch, *, admin_key: str):
         "smtp_username": "nmo",
         "smtp_password": "smtp-password",
         "smtp_from": "noreply@example.dz",
-        "redis_url": "redis://redis.example.dz:6379/0",
+        "database_url": "postgresql+psycopg://nmo:password@db:5432/nmo",
+        "redis_url": "rediss://redis.example.dz:6379/0",
         "cors_origins": "https://portal.example.dz",
         "evidence_s3_bucket": "nmo-evidence",
         "evidence_s3_access_key": "access-key",
@@ -62,3 +63,39 @@ def test_rate_limit_settings_accept_positive_values():
 
     assert configured.auth_rate_limit == 1
     assert configured.admin_rate_limit == 1
+
+
+
+def test_production_rejects_remote_database_without_tls(monkeypatch):
+    configure_valid_production(monkeypatch, admin_key="a" * 48)
+    monkeypatch.setattr(settings, "database_url", "postgresql+psycopg://nmo:password@db.example.dz:5432/nmo")
+
+    with pytest.raises(RuntimeError, match="Remote DATABASE_URL must set sslmode"):
+        validate_production_settings()
+
+
+@pytest.mark.parametrize("sslmode", ["require", "verify-ca", "verify-full"])
+def test_production_accepts_remote_database_with_tls(monkeypatch, sslmode):
+    configure_valid_production(monkeypatch, admin_key="a" * 48)
+    monkeypatch.setattr(
+        settings,
+        "database_url",
+        f"postgresql+psycopg://nmo:password@db.example.dz:5432/nmo?sslmode={sslmode}",
+    )
+
+    validate_production_settings()
+
+
+def test_production_rejects_remote_redis_without_tls(monkeypatch):
+    configure_valid_production(monkeypatch, admin_key="a" * 48)
+    monkeypatch.setattr(settings, "redis_url", "redis://redis.example.dz:6379/0")
+
+    with pytest.raises(RuntimeError, match="Remote REDIS_URL must use rediss"):
+        validate_production_settings()
+
+
+def test_production_accepts_local_compose_data_services_without_tls(monkeypatch):
+    configure_valid_production(monkeypatch, admin_key="a" * 48)
+    monkeypatch.setattr(settings, "redis_url", "redis://redis:6379/0")
+
+    validate_production_settings()

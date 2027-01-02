@@ -1,4 +1,4 @@
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import secrets
 
 from fastapi import FastAPI
@@ -51,12 +51,29 @@ def _is_https_service_endpoint(value: str) -> bool:
         return False
 
 
+def _local_service_host(host: str | None) -> bool:
+    return (host or "").lower().rstrip(".") in {"db", "redis", "localhost", "127.0.0.1", "::1"}
+
+
 def validate_production_settings():
     """Fail closed when production is configured with insecure or local defaults."""
     if settings.app_env.lower() != "production":
         return
 
     problems = []
+    database = urlsplit(settings.database_url)
+    if not database.hostname:
+        problems.append("DATABASE_URL must contain a valid database host")
+    elif not _local_service_host(database.hostname):
+        sslmodes = parse_qs(database.query, keep_blank_values=True).get("sslmode", [])
+        if not sslmodes or sslmodes[-1].lower() not in {"require", "verify-ca", "verify-full"}:
+            problems.append("Remote DATABASE_URL must set sslmode=require, verify-ca or verify-full")
+
+    redis = urlsplit(settings.redis_url or "")
+    if not redis.hostname or redis.scheme not in {"redis", "rediss"}:
+        problems.append("REDIS_URL must be a valid redis:// or rediss:// URL")
+    elif not _local_service_host(redis.hostname) and redis.scheme != "rediss":
+        problems.append("Remote REDIS_URL must use rediss:// TLS")
     if len(settings.secret_key) < 32:
         problems.append("SECRET_KEY must contain at least 32 characters")
     if not settings.admin_api_key or len(settings.admin_api_key) < 32:
